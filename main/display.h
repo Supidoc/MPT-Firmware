@@ -1,6 +1,6 @@
 /************************************************************
  * @file    display.h
- * @brief   Filedescription
+ * @brief   NV3007 LCD over SPI2 and the LVGL task that drives it
  * @author  dg
  * @date    01 Oct 2026
  ************************************************************/
@@ -25,6 +25,13 @@ extern "C" {
  *     Public Typedefs     *
  ***************************/
 
+/**
+ * @brief Called once from the LVGL task after LVGL and the display are initialized,
+ *        before the backlight is turned on. Build the UI here.
+ * @param display The LVGL display.
+ */
+typedef void (*lcd_ready_cb_t)(lv_display_t *display);
+
 /****************************
  *     Public Variables     *
  ****************************/
@@ -35,18 +42,18 @@ extern "C" {
 
 /**
  * @brief Initialize the LCD display
- * This function initializes the LCD display, adds the SPI device to the bus, and configures the LVGL library for rendering. It also creates a FreeRTOS task to handle LVGL timers.
- * @return ESP_OK on success, or an error code on failure.
+ * Starts the LCD task, which adds the SPI device to the bus, initializes LVGL, calls on_ready
+ * and then runs the LVGL timer handler. The SPI2 bus must already be initialized.
+ * @param on_ready Callback to build the UI from the LVGL task; may be NULL.
+ * @return ESP_OK on success, or ESP_ERR_NO_MEM if the task could not be created.
  */
-esp_err_t lcd_init(void);
+esp_err_t lcd_init(lcd_ready_cb_t on_ready);
 
 /**
  * @brief Get the LVGL display handle
- * This function retrieves the handle to the LVGL display structure. It is used to access the display for rendering operations.
- * @param pDisp Pointer to a pointer that will receive the display handle.
- * @return true if the display handle was successfully retrieved, false if the pointer is NULL or the display handle is not initialized.
+ * @return The display, or NULL if the LCD is not initialized yet.
  */
-bool lcd_get_display(lv_display_t **pDisp);
+lv_display_t *lcd_get_display(void);
 
 #ifdef __cplusplus
 }

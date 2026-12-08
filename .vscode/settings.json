@@ -55,4 +55,5 @@
     }
   ],
   "astyle.astylerc": "/opt/esp/idf/tools/ci/astyle-rules.yml",
+  "idf.flashType": "JTAG",
 }

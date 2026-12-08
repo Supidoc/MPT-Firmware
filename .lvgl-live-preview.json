@@ -1,7 +1,16 @@
 {
-    "mainFile": "./main/gui.c",
-    "dependencies": [],
-    "includePaths": [],
+    "mainFile": "./main/gui/gui.c",
+    "dependencies": [
+        "./main/gui/status_bar.c",
+        "./main/gui/battery_subjects.c",
+        "./main/gui/modal.c",
+        "./main/gui/confirm_dialog.c",
+        "./main/gui/clock_widget.c",
+        "./main/gui/set_time_dialog.c"
+    ],
+    "includePaths": [
+        "./main/gui"
+    ],
     "defines": [
         "DEBUG_MODE=1"
     ]

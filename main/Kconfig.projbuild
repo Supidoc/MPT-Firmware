@@ -15,12 +15,50 @@ menu "MPT Configuration"
         help
           Enable the debug LED.
 
+
+  endmenu
+
+  menu "Battery Management Configuration"
+
     config BATTERY_DESIGN_CAPACITY
         int "Battery Design Capacity (mAh)"
         default 1140
         range 1 8000
         help
           Design capacity of the battery in milliampere-hours (mAh).
+
+    config BATTERY_TERMINATE_VOLTAGE
+        int "Battery Terminate Voltage (mV)"
+        default 3000
+        range 2500 3700
+        help
+          The minimal Voltage that is required for the system to run in millivolts (mV).
+        
+    config BATTERY_TAPER_CURRENT
+        int "Battery taper current (mA)"
+        default 39
+        range 1 3000
+        help
+          The current threshold in mA below which your charger IC is set to stop charging in (mA).
+    
+    config BATTERY_REFRESH_PERIOD_MS
+        int "Battery refresh period (ms)"
+        default 10000
+        range 2500 60000
+        help
+          The period in milliseconds for polling the fuel gauge and refreshing the battery indicator.
+
+    config BATTERY_TASK_STACK_SIZE
+        int "Battery task stack size"
+        default 4096
+        help
+          Stack size for the battery polling task.
+
+    config BATTERY_TASK_PRIORITY
+        int "Battery task priority"
+        default 5
+        help
+          Priority for the battery polling task.
 
   endmenu
 
@@ -52,10 +90,12 @@ menu "MPT Configuration"
 
     config SPI2_MAX_TRANSFER_SIZE
         int "SPI Max Transfer Size"
-        default 4092
-        range 1 4092
+        default 32768
+        range 1 32768
         help
-          Maximum transfer size for SPI transactions.
+          Maximum transfer size for SPI DMA transactions in bytes (32768 is the ESP32-S3 limit).
+          Each LVGL draw buffer is sent in one transaction, so this must be at least the
+          LCD partial buffer size.
   endmenu
 
   menu "LCD Configuration"
@@ -93,12 +133,6 @@ menu "MPT Configuration"
         default y
         help
           Enable double buffering for the LCD.
-
-    config LCD_BUFFER_SIZE
-        int "LCD Buffer Size"
-        default 71000
-        help
-          Size of the buffer used for LCD data transfer.
 
     config LCD_TASK_STACK_SIZE
         int "LCD Task Stack Size"
@@ -148,10 +182,12 @@ menu "MPT Configuration"
 
     config LCD_PARTIAL_BUFFER_DIVIDER
         int "LCD Partial Buffer Divider"
-        default 10
+        default 4
         range 1 100
         help
-          Divider for partial buffer size. The buffer size will be calculated as (LCD_HEIGHT + LCD_WIDTH) * 2 / LCD_PARTIAL_BUFFER_DIVIDER.
+          Divider for partial buffer size. Smaller values mean fewer, larger bands per frame
+          (faster full-screen updates) at the cost of RAM; 4 is the smallest value whose
+          buffer fits one SPI DMA transaction. The buffer size will be calculated as LCD_HEIGHT * LCD_WIDTH * 2 / LCD_PARTIAL_BUFFER_DIVIDER.
 
   endmenu
 
@@ -184,15 +220,36 @@ menu "MPT Configuration"
         range 0x08 0x77
         help
           7-bit I2C address of the BQ27441-G1 fuel gauge.
+
+    config RV8263_I2C_ADDRESS
+        hex "RV-8263-C8 I2C Address"
+        default 0x51
+        range 0x08 0x77
+        help
+          7-bit I2C address of the RV-8263-C8 real-time clock.
   endmenu
 
-  menu "Theming"
-
-    config THEME_COLOR_PALETTE
-        string "Theme Color Palette"
-        default "LV_PALETTE_DEEP_PURPLE"
+  menu "Clock Configuration"
+    config CLOCK_TIMEZONE
+        string "Time zone (POSIX TZ string)"
+        default "CET-1CEST,M3.5.0,M10.5.0/3"
         help
-          Select the color palette for the GUI theme.
+          Rules for converting the UTC time kept by the RTC to local time, including
+          summer time. Format: std offset [dst [offset] [,start[/time],end[/time]]].
+          Note that the offset sign is inverted (CET-1 means UTC+1).
+          Examples:
+            Central Europe: CET-1CEST,M3.5.0,M10.5.0/3
+            UK:             GMT0BST,M3.5.0/1,M10.5.0
+            US Eastern:     EST5EDT,M3.2.0,M11.1.0
+            UTC:            UTC0
+
+    config CLOCK_RESYNC_PERIOD_MIN
+        int "RTC resync period (minutes)"
+        default 60
+        range 1 1440
+        help
+          How often the system time is re-read from the RTC to correct the drift of
+          the ESP32's own clock.
   endmenu
 
   menu "Input Configuration"
