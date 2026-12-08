@@ -8,7 +8,12 @@
         "./main/gui/clock_widget.c",
         "./main/gui/set_time_dialog.c",
         "./main/gui/idle.c",
-        "./main/gui/fake_counter_store.c"
+        "./main/gui/fake_counter_store.c",
+        "./main/gui/input_group.c",
+        "./main/gui/option_row.c",
+        "./main/gui/action_dialog.c",
+        "./main/gui/text_input_dialog.c",
+        "./main/gui/settings.c"
     ],
     "includePaths": [
         "./main/gui"

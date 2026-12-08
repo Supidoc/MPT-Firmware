@@ -40,9 +40,12 @@ typedef void (*gui_set_time_saved_cb_t)(void *user_data);
  *                  set_local) only closes the dialog on Save.
  * @param on_saved  Called after a successful save; may be NULL.
  * @param user_data Passed to on_saved.
+ * @param keep_open true: stay open when gui_modal_cancel_open() is called (e.g. on screen off), for
+ *                  the dialog that asks for the time because the clock is not set. false: such a
+ *                  call closes it without saving.
  * @return true if the dialog was shown, false if another dialog is already open or memory ran out.
  */
-bool gui_set_time_dialog_show(const gui_clock_service_t *clock, gui_set_time_saved_cb_t on_saved, void *user_data);
+bool gui_set_time_dialog_show(const gui_clock_service_t *clock, gui_set_time_saved_cb_t on_saved, void *user_data, bool keep_open);
 
 #ifdef __cplusplus
 }

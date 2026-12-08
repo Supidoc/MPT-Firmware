@@ -74,6 +74,7 @@ static void gui_set_time_save_cb(lv_event_t *e);
 static void gui_set_time_cancel_cb(lv_event_t *e);
 static void gui_set_time_field_key_cb(lv_event_t *e);
 static void gui_set_time_button_key_cb(lv_event_t *e);
+static void gui_set_time_modal_cancel_cb(void *user_data);
 
 /*****************************
  *     Private Variables     *
@@ -94,7 +95,7 @@ static gui_set_time_dialog_t s_dialog;
  *     Public Function Implementations     *
  *******************************************/
 
-bool gui_set_time_dialog_show(const gui_clock_service_t *clock, gui_set_time_saved_cb_t on_saved, void *user_data)
+bool gui_set_time_dialog_show(const gui_clock_service_t *clock, gui_set_time_saved_cb_t on_saved, void *user_data, bool keep_open)
 {
     gui_modal_t *modal = gui_modal_create(GUI_SET_TIME_DIALOG_WIDTH);
     if (modal == NULL) {
@@ -107,6 +108,8 @@ bool gui_set_time_dialog_show(const gui_clock_service_t *clock, gui_set_time_sav
         .on_saved = on_saved,
         .user_data = user_data,
     };
+    gui_modal_set_cancel_cb(modal, gui_set_time_modal_cancel_cb, NULL);
+    gui_modal_set_keep_open(modal, keep_open);
 
     bool valid = clock == NULL || clock->is_valid == NULL || clock->is_valid();
     if (valid) {
@@ -372,4 +375,13 @@ static void gui_set_time_button_key_cb(lv_event_t *e)
     default:
         break;
     }
+}
+
+/**
+ * @brief Cancelled from outside (see gui_modal_cancel_open()): close without saving.
+ */
+static void gui_set_time_modal_cancel_cb(void *user_data)
+{
+    (void)user_data;
+    gui_set_time_close();
 }

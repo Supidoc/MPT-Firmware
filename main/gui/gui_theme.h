@@ -22,6 +22,7 @@
 #define GUI_COUNTER_PANEL_PAD_VER 4
 #define GUI_DIALOG_WIDTH 260
 #define GUI_DIALOG_BORDER_WIDTH 2
+#define GUI_DIALOG_PAD 4 /* vertical padding of compact dialogs */
 #define GUI_SETTINGS_BUTTON_WIDTH 24
 #define GUI_STATUS_BAR_GAP 6 /* between the settings button and the clock */
 #define GUI_COUNTERS_VISIBLE 3 /* cards visible at once; more scroll horizontally */
@@ -32,8 +33,22 @@
 #define GUI_TIME_FIELD_HEIGHT 30
 #define GUI_TIME_FIELD_GAP 2
 #define GUI_TIME_DATE_GAP 16 /* extra space between time and date */
+#define GUI_SETTINGS_TITLE_HEIGHT 20 /* title bar of the settings screen, like the status bar */
+#define GUI_SETTINGS_PAD 4
+#define GUI_SETTINGS_ITEM_HEIGHT 26 /* list entries: 4 fit below the title bar without scrolling */
+#define GUI_SETTINGS_SCROLLBAR_WIDTH 3
+#define GUI_OPTION_ROW_HEIGHT 30
+#define GUI_OPTION_VALUE_WIDTH 130
+#define GUI_BATTERY_NAME_WIDTH 76
+#define GUI_BATTERY_ROW_HEIGHT 26
+#define GUI_ACTION_DIALOG_WIDTH 380
+#define GUI_TEXT_INPUT_DIALOG_WIDTH 320
+#define GUI_TEXT_CELL_WIDTH 20
+#define GUI_TEXT_CELL_HEIGHT 26
+#define GUI_TEXT_CELL_GAP 2
 
 /* Colors (0xRRGGBB, use with lv_color_hex) */
 #define GUI_COLOR_CONTENT_BG 0x101827
 #define GUI_COLOR_FOCUS 0x00AEEF
 #define GUI_COLOR_FIELD_BG 0x3A4250
+#define GUI_COLOR_SECONDARY_TEXT 0x9AA4B2 /* labels next to values */

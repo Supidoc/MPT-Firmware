@@ -37,6 +37,7 @@ static void gui_confirm_dialog_close(bool confirmed);
 static void gui_confirm_yes_cb(lv_event_t *e);
 static void gui_confirm_no_cb(lv_event_t *e);
 static void gui_confirm_key_cb(lv_event_t *e);
+static void gui_confirm_cancel_cb(void *user_data);
 static lv_obj_t *gui_confirm_add_button(const char *text, lv_event_cb_t clicked_cb);
 
 /****************************
@@ -67,6 +68,7 @@ bool gui_confirm_dialog_show(const char *text, gui_confirm_cb_t on_confirm, void
         .user_data = user_data,
     };
 
+    gui_modal_set_cancel_cb(modal, gui_confirm_cancel_cb, NULL);
     lv_msgbox_add_text(gui_modal_get_box(modal), text);
     lv_obj_t *btn_no = gui_confirm_add_button("No", gui_confirm_no_cb);
     gui_confirm_add_button("Yes", gui_confirm_yes_cb);
@@ -145,4 +147,13 @@ static void gui_confirm_key_cb(lv_event_t *e)
     default:
         break;
     }
+}
+
+/**
+ * @brief Cancelled from outside (see gui_modal_cancel_open()): close as "No" would.
+ */
+static void gui_confirm_cancel_cb(void *user_data)
+{
+    (void)user_data;
+    gui_confirm_dialog_close(false);
 }

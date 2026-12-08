@@ -59,11 +59,27 @@ lv_group_t *gui_get_input_group(void);
 const gui_counter_store_t *gui_get_counter_store(void);
 
 /**
- * @brief Recreate the counter cards from the store's list, e.g. after counters were added,
- *        renamed or deleted. Focuses the first counter's "+" (or, without counters, the settings
- *        button) and scrolls the row back to the start. Call from the LVGL task after gui_init().
+ * @brief Recreate the counter cards from the store's list. Call it after every add, rename or
+ *        delete (also while another screen is shown), so that the cards always match the list:
+ *        counters that stay keep their current value, new ones load theirs from the store.
+ *        Focuses the first counter's "+" (or, without counters, the settings button) and scrolls
+ *        the row back to the start. Call from the LVGL task after gui_init().
  */
 void gui_rebuild_counters(void);
+
+/**
+ * @brief Get a counter's current value as the main screen shows it.
+ * @param id    Store id of the counter.
+ * @param[out] value The value; 0 for a counter without a card and without a stored value.
+ * @return false if the counter has no card (not in the list at the last gui_rebuild_counters()).
+ */
+bool gui_get_counter_value(uint8_t id, int32_t *value);
+
+/**
+ * @brief Set a counter's value (e.g. reset it to 0). The card shows it and it is saved to the store.
+ * @return false if the counter has no card (see gui_get_counter_value()).
+ */
+bool gui_set_counter_value(uint8_t id, int32_t value);
 
 #ifdef __cplusplus
 }

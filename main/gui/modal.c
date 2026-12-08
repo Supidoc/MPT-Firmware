@@ -11,6 +11,7 @@
  ********************/
 #include "modal.h"
 #include "gui_theme.h"
+#include "input_group.h"
 
 /************************************
  *     Private Macros / Defines    *
@@ -36,6 +37,9 @@ struct gui_modal {
     lv_group_t *group;
     gui_modal_indev_backup_t indevs[GUI_MODAL_MAX_INDEVS];
     size_t indev_count;
+    gui_modal_cancel_cb_t cancel_cb;
+    void *cancel_user_data;
+    bool keep_open;
 };
 
 /*****************************************
@@ -80,6 +84,9 @@ gui_modal_t *gui_modal_create(int32_t width)
     lv_obj_set_width(modal->box, width);
     lv_obj_set_style_border_color(modal->box, lv_color_hex(GUI_COLOR_FOCUS), 0);
     lv_obj_set_style_border_width(modal->box, GUI_DIALOG_BORDER_WIDTH, 0);
+    // The theme clips the children at the rounded corners, which renders the top and bottom
+    // strips of the box through two temporary ARGB8888 layers of box width (~10 kB each)
+    lv_obj_set_style_clip_corner(modal->box, false, 0);
 
     s_open_modal = modal;
     return modal;
@@ -99,12 +106,15 @@ void gui_modal_show(gui_modal_t *modal, lv_obj_t *focus)
 {
     if (focus != NULL) {
         lv_group_focus_obj(focus);
+        // LVGL marks keypad focus (theme outline) only while a keypad event is being processed;
+        // a dialog opened from lv_async_call() would otherwise show no focus at all
+        lv_obj_add_state(focus, LV_STATE_FOCUS_KEY);
     }
 
     // Redirect every keypad to the modal so the widgets behind it can't be reached
-    for (lv_indev_t *indev = lv_indev_get_next(NULL); indev != NULL; indev = lv_indev_get_next(indev)) {
-        if (lv_indev_get_type(indev) != LV_INDEV_TYPE_KEYPAD || modal->indev_count >= GUI_MODAL_MAX_INDEVS) {
-            continue;
+    for (lv_indev_t *indev = gui_input_next_keypad(NULL); indev != NULL; indev = gui_input_next_keypad(indev)) {
+        if (modal->indev_count >= GUI_MODAL_MAX_INDEVS) {
+            break;
         }
         modal->indevs[modal->indev_count++] = (gui_modal_indev_backup_t) {
             .indev = indev,
@@ -118,6 +128,42 @@ void gui_modal_show(gui_modal_t *modal, lv_obj_t *focus)
     lv_obj_update_layout(modal->box);
     lv_obj_center(modal->box);
     lv_obj_set_hidden(modal->box, false);
+}
+
+void gui_modal_set_cancel_cb(gui_modal_t *modal, gui_modal_cancel_cb_t cb, void *user_data)
+{
+    modal->cancel_cb = cb;
+    modal->cancel_user_data = user_data;
+}
+
+void gui_modal_set_keep_open(gui_modal_t *modal, bool keep_open)
+{
+    modal->keep_open = keep_open;
+}
+
+bool gui_modal_is_open(void)
+{
+    return s_open_modal != NULL;
+}
+
+bool gui_modal_cancel_open(void)
+{
+    gui_modal_t *modal = s_open_modal;
+    if (modal == NULL) {
+        return true;
+    }
+    if (modal->keep_open) {
+        return false;
+    }
+
+    if (modal->cancel_cb != NULL) {
+        modal->cancel_cb(modal->cancel_user_data);
+    }
+    // Without a callback, or if the callback did not close it
+    if (s_open_modal == modal) {
+        gui_modal_close(modal);
+    }
+    return true;
 }
 
 void gui_modal_close(gui_modal_t *modal)
