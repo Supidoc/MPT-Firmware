@@ -86,8 +86,12 @@ lv_obj_t *gui_status_bar_create(lv_obj_t *parent, const gui_clock_service_t *clo
     lv_label_set_text_static(s_title, "");
     lv_obj_align(s_title, LV_ALIGN_LEFT_MID, 0, 0);
 
-    // Clock, charging icon and battery in a row from the right edge: the row follows their
-    // changing widths, and a hidden charging icon takes no space
+    // Clock in the middle; LVGL keeps it centered as its text width changes
+    lv_obj_t *clock_label = gui_clock_widget_create(status_bar, clock);
+    lv_obj_align(clock_label, LV_ALIGN_CENTER, 0, 0);
+
+    // Charging icon and battery in a row from the right edge: the row follows their changing
+    // widths, and a hidden charging icon takes no space
     lv_obj_t *right = lv_obj_create(status_bar);
     lv_obj_remove_style_all(right);
     lv_obj_set_size(right, LV_SIZE_CONTENT, LV_PCT(100));
@@ -96,8 +100,6 @@ lv_obj_t *gui_status_bar_create(lv_obj_t *parent, const gui_clock_service_t *clo
     lv_obj_set_style_pad_column(right, GUI_STATUS_BAR_GAP, 0);
     lv_obj_set_scrollable(right, false);
     lv_obj_align(right, LV_ALIGN_RIGHT_MID, 0, 0);
-
-    gui_clock_widget_create(right, clock);
 
     // Adding an observer calls the callback once, so the label starts with the current value
     lv_obj_t *charge_label = lv_label_create(right);

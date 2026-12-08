@@ -23,8 +23,8 @@
 #define GUI_DIALOG_WIDTH 260
 #define GUI_DIALOG_BORDER_WIDTH 2
 #define GUI_DIALOG_PAD 4 /* vertical padding of compact dialogs */
-#define GUI_STATUS_BAR_GAP 8 /* between the clock and the battery */
-#define GUI_STATUS_BAR_TITLE_WIDTH 220
+#define GUI_STATUS_BAR_GAP 8 /* between the charging icon and the battery */
+#define GUI_STATUS_BAR_TITLE_WIDTH 130 /* ends before the centered clock */
 #define GUI_CONTENT_HEIGHT 122 /* app area below the status bar */
 #define GUI_COUNTERS_VISIBLE 3 /* cards fully visible at once */
 #define GUI_COUNTER_GAP 14      /* between cards */

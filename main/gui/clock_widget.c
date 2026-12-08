@@ -1,6 +1,6 @@
 /************************************************************
  * @file    clock_widget.c
- * @brief   Status bar clock ("HH:MM  DD.MM."), display only
+ * @brief   Status bar clock ("HH:MM  DD.MM.YYYY"), display only
  * @author  dg
  * @date    08 Dec 2026
  ************************************************************/
@@ -96,8 +96,8 @@ static void gui_clock_refresh(bool force)
 
     struct tm local;
     localtime_r(&now, &local);
-    lv_label_set_text_fmt(s_widget.label, "%02d:%02d  %02d.%02d.", local.tm_hour, local.tm_min, local.tm_mday,
-                          local.tm_mon + 1);
+    lv_label_set_text_fmt(s_widget.label, "%02d:%02d  %02d.%02d.%04d", local.tm_hour, local.tm_min, local.tm_mday,
+                          local.tm_mon + 1, local.tm_year + 1900);
 }
 
 static void gui_clock_timer_cb(lv_timer_t *timer)

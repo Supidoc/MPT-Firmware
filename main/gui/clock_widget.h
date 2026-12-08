@@ -1,6 +1,6 @@
 /************************************************************
  * @file    clock_widget.h
- * @brief   Status bar clock ("HH:MM  DD.MM."), display only
+ * @brief   Status bar clock ("HH:MM  DD.MM.YYYY"), display only
  * @author  dg
  * @date    08 Dec 2026
  ************************************************************/
