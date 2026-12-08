@@ -1,6 +1,6 @@
 /************************************************************
  * @file    settings_app.h
- * @brief   Settings app: date and time, display and battery details
+ * @brief   Settings app: date and time, display, battery details, help, intro and factory reset
  * @author  dg
  * @date    08 Dec 2026
  ************************************************************/
@@ -22,14 +22,17 @@ extern "C" {
  **************************************/
 
 /**
- * @brief Set the clock service the "Date & time" entry uses. Call before the app is launched.
- * @param clock Clock service; must stay valid. NULL treats the system time as valid.
+ * @brief Set the services the settings use. Call before the app is launched.
+ * @param clock  Clock service for "Date & time"; must stay valid. NULL treats the system time as valid.
+ * @param system System service for "Factory reset"; must stay valid. NULL (or a NULL callback)
+ *               only shows the intro again.
  */
-void gui_settings_init(const gui_clock_service_t *clock);
+void gui_settings_init(const gui_clock_service_t *clock, const gui_system_service_t *system);
 
 /**
- * @brief The settings app (GUI_APP_SETTINGS): a list of pages. Keys: Up/Down move, A opens,
- *        Left/Right change option values, B goes back to the list and from the list home.
+ * @brief The settings app (GUI_APP_SETTINGS): Date & time, Display, Battery, Help, Show intro and
+ *        Factory reset. Keys: Up/Down move, A opens, Left/Right change option values, B goes
+ *        back to the list and from the list home.
  */
 const gui_app_t *gui_settings_app(void);
 

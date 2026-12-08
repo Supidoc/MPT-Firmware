@@ -11,6 +11,7 @@
 #include "sdkconfig.h"
 #include "esp_err.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "driver/gpio.h"
@@ -44,6 +45,7 @@ static bool app_clock_set_local(const struct tm *local);
 static void app_set_backlight(uint8_t percent, uint32_t fade_ms);
 static void app_settings_set(const char *key, int32_t value);
 static size_t app_counter_list(gui_counter_info_t *out, size_t max);
+static void app_factory_reset(void);
 #if CONFIG_DEBUG_LED_ON
 static void debug_led_task(void *arg);
 #endif
@@ -77,6 +79,9 @@ static const gui_services_t s_gui_services = {
     .settings = {
         .get = settings_store_get_int,
         .set = app_settings_set,
+    },
+    .system = {
+        .factory_reset = app_factory_reset,
     },
 };
 
@@ -177,6 +182,31 @@ static size_t app_counter_list(gui_counter_info_t *out, size_t max)
         strlcpy(out[i].name, list[i].name, sizeof(out[i].name));
     }
     return count;
+}
+
+/**
+ * @brief Erase counters and settings, forget the time and restart: the device then boots like the
+ *        first time (intro, set-time prompt, counter app with the default counters).
+ *        Runs in the LVGL task; does not return.
+ */
+static void app_factory_reset(void)
+{
+    ESP_LOGW(TAG, "Factory reset");
+    esp_err_t err = counter_store_erase_all();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Erasing the counters failed: %s", esp_err_to_name(err));
+    }
+    err = settings_store_erase_all();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Erasing the settings failed: %s", esp_err_to_name(err));
+    }
+    err = clock_invalidate();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Invalidating the clock failed: %s", esp_err_to_name(err));
+    }
+
+    (void)backlight_set_percent(0, 0);
+    esp_restart();
 }
 
 #if CONFIG_DEBUG_LED_ON

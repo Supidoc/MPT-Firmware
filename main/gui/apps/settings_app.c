@@ -1,6 +1,6 @@
 /************************************************************
  * @file    settings_app.c
- * @brief   Settings app: date and time, display and battery details
+ * @brief   Settings app: date and time, display, battery details, help, intro and factory reset
  * @author  dg
  * @date    08 Dec 2026
  ************************************************************/
@@ -17,6 +17,9 @@
 #include "idle.h"
 #include "option_row.h"
 #include "set_time_dialog.h"
+#include "confirm_dialog.h"
+#include "intro.h"
+#include "keymap.h"
 
 /************************************
  *     Private Macros / Defines    *
@@ -28,6 +31,9 @@
 #define GUI_SETTINGS_NO_VALUE "--"
 #define GUI_SETTINGS_MINUTES_PER_HOUR 60
 #define GUI_SETTINGS_MV_PER_V 1000
+#define GUI_SETTINGS_HELP_KEY_X 208  /* key names, right of the button drawing */
+#define GUI_SETTINGS_HELP_ROLE_X 290 /* what the keys do */
+#define GUI_SETTINGS_HELP_ROW_GAP 2
 
 /***************************
  *     Private Typedefs     *
@@ -38,6 +44,7 @@ typedef enum {
     GUI_SETTINGS_PAGE_ROOT,
     GUI_SETTINGS_PAGE_DISPLAY,
     GUI_SETTINGS_PAGE_BATTERY,
+    GUI_SETTINGS_PAGE_HELP,
 } gui_settings_page_t;
 
 /** Entries of the root page, in display order. */
@@ -45,6 +52,9 @@ typedef enum {
     GUI_SETTINGS_ROOT_DATE_TIME,
     GUI_SETTINGS_ROOT_DISPLAY,
     GUI_SETTINGS_ROOT_BATTERY,
+    GUI_SETTINGS_ROOT_HELP,
+    GUI_SETTINGS_ROOT_INTRO,
+    GUI_SETTINGS_ROOT_FACTORY_RESET,
     GUI_SETTINGS_ROOT_COUNT,
 } gui_settings_root_item_t;
 
@@ -66,7 +76,7 @@ typedef enum {
  */
 typedef struct {
     const char *text;
-    gui_settings_page_t page; /**< Page it opens; unused for "Date & time", which opens a dialog. */
+    gui_settings_page_t page; /**< Page it opens; GUI_SETTINGS_PAGE_ROOT for entries with an action. */
 } gui_settings_root_entry_t;
 
 /**
@@ -97,6 +107,8 @@ static void gui_settings_build_battery(void);
 static void gui_settings_refresh_battery(void);
 static void gui_settings_set_label(lv_obj_t *label, const char *text);
 static void gui_settings_root_clicked_cb(lv_event_t *e);
+static void gui_settings_factory_reset_cb(void *user_data);
+static void gui_settings_build_help(void);
 static void gui_settings_item_key_cb(lv_event_t *e);
 static void gui_settings_item_focused_cb(lv_event_t *e);
 static void gui_settings_back_key_cb(lv_event_t *e);
@@ -114,6 +126,9 @@ static const gui_settings_root_entry_t s_root_entries[GUI_SETTINGS_ROOT_COUNT] =
     [GUI_SETTINGS_ROOT_DATE_TIME] = { LV_SYMBOL_EDIT "  Date & time", GUI_SETTINGS_PAGE_ROOT },
     [GUI_SETTINGS_ROOT_DISPLAY]   = { LV_SYMBOL_IMAGE "  Display", GUI_SETTINGS_PAGE_DISPLAY },
     [GUI_SETTINGS_ROOT_BATTERY]   = { LV_SYMBOL_BATTERY_FULL "  Battery", GUI_SETTINGS_PAGE_BATTERY },
+    [GUI_SETTINGS_ROOT_HELP]      = { LV_SYMBOL_KEYBOARD "  Help", GUI_SETTINGS_PAGE_HELP },
+    [GUI_SETTINGS_ROOT_INTRO]     = { LV_SYMBOL_PLAY "  Show intro", GUI_SETTINGS_PAGE_ROOT },
+    [GUI_SETTINGS_ROOT_FACTORY_RESET] = { LV_SYMBOL_WARNING "  Factory reset", GUI_SETTINGS_PAGE_ROOT },
 };
 
 static const gui_app_t s_app = {
@@ -130,6 +145,7 @@ static const char *const s_page_titles[] = {
     [GUI_SETTINGS_PAGE_ROOT]     = "Settings",
     [GUI_SETTINGS_PAGE_DISPLAY]  = "Settings  " LV_SYMBOL_RIGHT "  Display",
     [GUI_SETTINGS_PAGE_BATTERY]  = "Settings  " LV_SYMBOL_RIGHT "  Battery",
+    [GUI_SETTINGS_PAGE_HELP]     = "Settings  " LV_SYMBOL_RIGHT "  Help",
 };
 
 static const gui_option_t s_brightness_options[] = {
@@ -157,6 +173,7 @@ static const char *const s_battery_names[GUI_BATTERY_FIELD_COUNT] = {
 };
 
 static const gui_clock_service_t *s_clock = NULL;
+static const gui_system_service_t *s_system = NULL;
 static lv_obj_t *s_content = NULL;     /**< Holds the current page; NULL while the app is not shown. */
 static lv_group_t *s_group = NULL;
 static gui_settings_page_t s_page = GUI_SETTINGS_PAGE_ROOT;
@@ -175,9 +192,10 @@ static bool s_styles_ready = false;
  *     Public Function Implementations     *
  *******************************************/
 
-void gui_settings_init(const gui_clock_service_t *clock)
+void gui_settings_init(const gui_clock_service_t *clock, const gui_system_service_t *system)
 {
     s_clock = clock;
+    s_system = system;
 }
 
 const gui_app_t *gui_settings_app(void)
@@ -260,6 +278,9 @@ static void gui_settings_show_page(gui_settings_page_t page, size_t focus)
     case GUI_SETTINGS_PAGE_BATTERY:
         gui_settings_build_battery();
         break;
+    case GUI_SETTINGS_PAGE_HELP:
+        gui_settings_build_help();
+        break;
     }
 
     gui_settings_focus_index(focus);
@@ -280,6 +301,9 @@ static void gui_settings_back(void)
         break;
     case GUI_SETTINGS_PAGE_BATTERY:
         gui_settings_request_page(GUI_SETTINGS_PAGE_ROOT, GUI_SETTINGS_ROOT_BATTERY);
+        break;
+    case GUI_SETTINGS_PAGE_HELP:
+        gui_settings_request_page(GUI_SETTINGS_PAGE_ROOT, GUI_SETTINGS_ROOT_HELP);
         break;
     }
 }
@@ -561,10 +585,78 @@ static void gui_settings_root_clicked_cb(lv_event_t *e)
 {
     size_t index = (size_t)(uintptr_t)lv_event_get_user_data(e);
 
-    if (index == GUI_SETTINGS_ROOT_DATE_TIME) {
+    switch (index) {
+    case GUI_SETTINGS_ROOT_DATE_TIME:
         gui_set_time_dialog_show(s_clock, gui_settings_time_saved_cb, NULL, false);
-    } else if (index < GUI_SETTINGS_ROOT_COUNT) {
-        gui_settings_request_page(s_root_entries[index].page, 0);
+        break;
+    case GUI_SETTINGS_ROOT_INTRO:
+        gui_intro_show(GUI_APP_SETTINGS);
+        break;
+    case GUI_SETTINGS_ROOT_FACTORY_RESET:
+        // Cancel is focused first: this erases everything
+        gui_confirm_dialog_show("Erase all counters and settings and restart?", gui_settings_factory_reset_cb, NULL);
+        break;
+    default:
+        if (index < GUI_SETTINGS_ROOT_COUNT) {
+            gui_settings_request_page(s_root_entries[index].page, 0);
+        }
+        break;
+    }
+}
+
+/**
+ * @brief Factory reset confirmed. On the device this does not return. Without the service
+ *        (e.g. the live preview) a first boot is simulated: the intro starts again.
+ */
+static void gui_settings_factory_reset_cb(void *user_data)
+{
+    (void)user_data;
+
+    if (s_system != NULL && s_system->factory_reset != NULL) {
+        s_system->factory_reset();
+        return;
+    }
+    LV_LOG_USER("No factory reset service: showing the intro instead");
+    gui_shell_set_setting(GUI_SETTING_INTRO_DONE, 0);
+    gui_intro_show(GUI_APP_COUNTER);
+}
+
+/**
+ * @brief Help page: the button drawing and what every key does.
+ *        The page takes the focus so that B reaches it.
+ */
+static void gui_settings_build_help(void)
+{
+    static const char *const keys[][2] = {
+        { "D-pad", "Move, change values" },
+        { "A / center", "Confirm" },
+        { "B", "Back" },
+        { "Hold B", "Home" },
+        { "Select", "Home" },
+        { "Start", "Options" },
+    };
+
+    lv_obj_t *page = lv_obj_create(s_content);
+    lv_obj_remove_style_all(page);
+    lv_obj_set_size(page, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_scrollable(page, false);
+    lv_obj_add_event_cb(page, gui_settings_back_key_cb, LV_EVENT_KEY, NULL);
+    lv_group_add_obj(s_group, page);
+
+    lv_obj_t *drawing = gui_keymap_create(page, GUI_KEYMAP_ALL);
+    lv_obj_align(drawing, LV_ALIGN_LEFT_MID, GUI_SETTINGS_ITEM_PAD_HOR, 0);
+
+    int32_t line = lv_font_get_line_height(LV_FONT_DEFAULT) + GUI_SETTINGS_HELP_ROW_GAP;
+    int32_t top = (GUI_CONTENT_HEIGHT - (int32_t)(sizeof(keys) / sizeof(keys[0])) * line) / 2;
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        lv_obj_t *key = lv_label_create(page);
+        lv_obj_set_style_text_color(key, lv_color_hex(GUI_COLOR_FOCUS), 0);
+        lv_label_set_text_static(key, keys[i][0]);
+        lv_obj_set_pos(key, GUI_SETTINGS_HELP_KEY_X, top + (int32_t)i * line);
+
+        lv_obj_t *role = lv_label_create(page);
+        lv_label_set_text_static(role, keys[i][1]);
+        lv_obj_set_pos(role, GUI_SETTINGS_HELP_ROLE_X, top + (int32_t)i * line);
     }
 }
 

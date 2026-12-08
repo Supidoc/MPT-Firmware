@@ -23,14 +23,15 @@ extern "C" {
 
 /**
  * @brief Build the GUI. Must be called from the LVGL task after LVGL is initialized.
- *        Launches the last used app (the counter app the first time). If the clock is not set,
- *        the set-time dialog opens right after this call returns (so keypads attached to
- *        gui_get_input_group() in the meantime are redirected to it).
+ *        Boot order: the intro on the first boot (until GUI_SETTING_INTRO_DONE is stored), then,
+ *        if the clock is not set, the set-time dialog over the last used app (the counter app
+ *        the first time). Without the intro the dialog opens right after this call returns (so
+ *        keypads attached to gui_get_input_group() in the meantime are redirected to it).
  *        Renders the screen once and then turns the backlight on (see gui_idle_init()).
  *        Attach the keypad with gui_shell_filter_key() as its key filter.
  * @param services Counter persistence, clock, backlight and settings; must stay valid. NULL (e.g. in
  *                 the live preview) uses an in-memory counter list (3 counters), keeps settings in
- *                 memory and treats the host time as valid.
+ *                 memory (and skips the intro) and treats the host time as valid.
  */
 void gui_init(const gui_services_t *services);
 

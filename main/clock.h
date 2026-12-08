@@ -60,6 +60,14 @@ bool clock_is_valid(void);
  */
 esp_err_t clock_set_local(const struct tm *local);
 
+/**
+ * @brief Forget the time, e.g. for a factory reset: clock_is_valid() returns false from now on
+ *        (until clock_set_local()), and the RTC is reset so that the next boot also reads its
+ *        time as invalid (oscillator-stop flag set).
+ * @return ESP_OK on success, ESP_ERR_INVALID_STATE before clock_init(), or an I2C error.
+ */
+esp_err_t clock_invalidate(void);
+
 #ifdef __cplusplus
 }
 #endif

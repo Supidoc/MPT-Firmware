@@ -128,6 +128,27 @@ esp_err_t clock_set_local(const struct tm *local)
     return ESP_OK;
 }
 
+esp_err_t clock_invalidate(void)
+{
+    ESP_RETURN_ON_FALSE(s_mutex != NULL, ESP_ERR_INVALID_STATE, TAG, "Not initialized");
+
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    s_valid = false;
+    esp_err_t err = ESP_OK;
+    if (s_rtc != NULL) {
+        // The RV-8263-C8 manual documents OS (Seconds bit 7) as set by the hardware when the
+        // oscillator stops and cleared by software, but not as settable by a write. A software
+        // reset sets every register to its reset value, which for Seconds includes OS = 1; the
+        // next boot then reads the time as invalid.
+        err = rv8263_software_reset(s_rtc);
+    }
+    xSemaphoreGive(s_mutex);
+
+    ESP_RETURN_ON_ERROR(err, TAG, "Failed to reset the RTC");
+    ESP_LOGW(TAG, "Clock invalidated");
+    return ESP_OK;
+}
+
 /********************************************
  *     Private Function Implementations     *
  ********************************************/

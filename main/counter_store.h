@@ -113,6 +113,14 @@ void counter_store_save(uint8_t id, int32_t value);
  */
 void counter_store_flush(void);
 
+/**
+ * @brief Erase the whole "counters" namespace (list and values) for a factory reset. Pending
+ *        values are dropped and nothing is written any more until the next boot, which then
+ *        creates the default counters as on a first boot. Thread-safe.
+ * @return ESP_OK on success, ESP_ERR_INVALID_STATE before counter_store_init(), or an NVS error.
+ */
+esp_err_t counter_store_erase_all(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -14,6 +14,7 @@
 #include "counter_app.h"
 #include "fake_counter_store.h"
 #include "home.h"
+#include "intro.h"
 #include "idle.h"
 #include "modal.h"
 #include "set_time_dialog.h"
@@ -26,6 +27,7 @@
 static void gui_ask_for_time_cb(void *user_data);
 static void gui_time_saved_cb(void *user_data);
 static void gui_sleep_cb(void *user_data);
+static void gui_app_changed_cb(uint8_t id);
 #ifdef LVGL_LIVE_PREVIEW
 void lvgl_live_preview_init(void);
 #endif
@@ -34,6 +36,7 @@ void lvgl_live_preview_init(void);
  *     Private Variables     *
  *****************************/
 static const gui_clock_service_t *s_clock = NULL;
+static bool s_ask_for_time = false; /**< The clock is not set: ask once the first real app is shown. */
 
 /*******************************************
  *     Public Function Implementations     *
@@ -48,21 +51,28 @@ void gui_init(const gui_services_t *services)
     gui_shell_init(s_clock, settings);
 
     gui_counter_init(services != NULL ? &services->counter_store : gui_fake_counter_store());
-    gui_settings_init(s_clock);
+    gui_settings_init(s_clock, services != NULL ? &services->system : NULL);
 
     // Registration order is the launcher's tile order
     gui_shell_register_app(gui_home_app());
     gui_shell_register_app(gui_counter_app());
     gui_shell_register_app(gui_settings_app());
+    gui_shell_register_app(gui_intro_app());
 
     gui_idle_add_sleep_hook(gui_sleep_cb, NULL);
+    gui_shell_set_app_changed_cb(gui_app_changed_cb);
 
-    gui_shell_launch_now(gui_shell_get_last_app(GUI_APP_COUNTER));
-
-    // A clock that lost its time (e.g. battery removed) asks for it once. Deferred so that the
-    // keypads, attached to the input group after this returns, get redirected to the dialog.
-    if (s_clock != NULL && s_clock->is_valid != NULL && !s_clock->is_valid()) {
-        lv_async_call(gui_ask_for_time_cb, NULL);
+    // Boot order: intro (first boot only) -> set-time dialog (clock not set) -> last used app.
+    // The dialog opens over the app once the intro is gone (see gui_app_changed_cb()).
+    // Without a settings service (live preview) nothing remembers the intro, so it is skipped.
+    s_ask_for_time = s_clock != NULL && s_clock->is_valid != NULL && !s_clock->is_valid();
+    uint8_t last_app = gui_shell_get_last_app(GUI_APP_COUNTER);
+    bool show_intro = settings != NULL && settings->get != NULL && gui_shell_get_setting(GUI_SETTING_INTRO_DONE, 0) == 0;
+    if (show_intro) {
+        gui_intro_set_return_app(last_app);
+        gui_shell_launch_now(GUI_APP_INTRO);
+    } else {
+        gui_shell_launch_now(last_app);
     }
 
     // Last: renders the finished screen once, then turns the backlight on
@@ -77,6 +87,19 @@ lv_group_t *gui_get_input_group(void)
 /********************************************
  *     Private Function Implementations     *
  ********************************************/
+
+/**
+ * @brief The first app after the intro is shown: ask for the time if the clock is not set.
+ *        Deferred, so that at boot the keypads (attached to the input group after gui_init()
+ *        returns) get redirected to the dialog.
+ */
+static void gui_app_changed_cb(uint8_t id)
+{
+    if (s_ask_for_time && id != GUI_APP_INTRO) {
+        s_ask_for_time = false;
+        lv_async_call(gui_ask_for_time_cb, NULL);
+    }
+}
 
 static void gui_ask_for_time_cb(void *user_data)
 {

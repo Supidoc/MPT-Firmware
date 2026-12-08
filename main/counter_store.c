@@ -98,6 +98,8 @@ static counter_store_slot_t s_slots[COUNTER_STORE_MAX_COUNTERS];
 /** Counters in display order. */
 static counter_store_info_t s_list[COUNTER_STORE_MAX_COUNTERS];
 static size_t s_count = 0;
+/** Set by counter_store_erase_all(): nothing is written any more until the next boot. */
+static bool s_erased = false;
 
 /*******************************************
  *     Public Function Implementations     *
@@ -271,7 +273,7 @@ void counter_store_save(uint8_t id, int32_t value)
 
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     bool any_dirty = false;
-    if (counter_store_find(id) >= 0) {
+    if (!s_erased && counter_store_find(id) >= 0) {
         counter_store_slot_t *slot = &s_slots[id];
         slot->pending = value;
         slot->dirty = !slot->has_persisted || slot->persisted != value;
@@ -287,6 +289,28 @@ void counter_store_save(uint8_t id, int32_t value)
     } else {
         xTimerStop(s_commit_timer, portMAX_DELAY);
     }
+}
+
+esp_err_t counter_store_erase_all(void)
+{
+    ESP_RETURN_ON_FALSE(s_mutex != NULL, ESP_ERR_INVALID_STATE, TAG, "Not initialized");
+
+    // Stop the debounce first, so no pending value is written back after the erase
+    xTimerStop(s_commit_timer, portMAX_DELAY);
+
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    s_erased = true;
+    memset(s_slots, 0, sizeof(s_slots));
+    s_count = 0;
+    esp_err_t err = nvs_erase_all(s_nvs);
+    if (err == ESP_OK) {
+        err = nvs_commit(s_nvs);
+    }
+    xSemaphoreGive(s_mutex);
+
+    ESP_RETURN_ON_ERROR(err, TAG, "Failed to erase the counters");
+    ESP_LOGW(TAG, "All counters erased");
+    return ESP_OK;
 }
 
 void counter_store_flush(void)
@@ -310,6 +334,10 @@ static void counter_store_commit(void)
 {
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     bool written = false;
+    if (s_erased) {
+        xSemaphoreGive(s_mutex);
+        return;
+    }
     for (size_t i = 0; i < COUNTER_STORE_MAX_COUNTERS; i++) {
         counter_store_slot_t *slot = &s_slots[i];
         if (!slot->dirty) {
@@ -420,6 +448,10 @@ static esp_err_t counter_store_load_list(void)
  */
 static esp_err_t counter_store_write_list(const counter_store_info_t *list, size_t count)
 {
+    if (s_erased) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
     uint8_t blob[COUNTER_STORE_LIST_MAX_SIZE] = { COUNTER_STORE_LIST_VERSION, (uint8_t)count };
     for (size_t i = 0; i < count; i++) {
         uint8_t *entry = &blob[COUNTER_STORE_LIST_HEADER_SIZE + i * COUNTER_STORE_LIST_ENTRY_SIZE];

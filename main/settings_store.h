@@ -46,6 +46,14 @@ int32_t settings_store_get_int(const char *key, int32_t def);
  */
 esp_err_t settings_store_set_int(const char *key, int32_t value);
 
+/**
+ * @brief Erase the whole "settings" namespace for a factory reset. Further writes are refused
+ *        (ESP_ERR_INVALID_STATE) until the next boot, so nothing is stored again before the
+ *        restart; reads return their defaults. Thread-safe.
+ * @return ESP_OK on success, ESP_ERR_INVALID_STATE before settings_store_init(), or an NVS error.
+ */
+esp_err_t settings_store_erase_all(void);
+
 #ifdef __cplusplus
 }
 #endif

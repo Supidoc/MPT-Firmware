@@ -29,6 +29,8 @@
  *****************************/
 static nvs_handle_t s_nvs = 0;
 static SemaphoreHandle_t s_mutex = NULL;
+/** Set by settings_store_erase_all(): nothing is written any more until the next boot. */
+static bool s_erased = false;
 
 /*******************************************
  *     Public Function Implementations     *
@@ -83,7 +85,9 @@ esp_err_t settings_store_set_int(const char *key, int32_t value)
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     int32_t stored = 0;
     esp_err_t err = ESP_OK;
-    if (nvs_get_i32(s_nvs, key, &stored) != ESP_OK || stored != value) {
+    if (s_erased) {
+        err = ESP_ERR_INVALID_STATE;
+    } else if (nvs_get_i32(s_nvs, key, &stored) != ESP_OK || stored != value) {
         err = nvs_set_i32(s_nvs, key, value);
         if (err == ESP_OK) {
             err = nvs_commit(s_nvs);
@@ -95,4 +99,21 @@ esp_err_t settings_store_set_int(const char *key, int32_t value)
         ESP_LOGE(TAG, "Failed to write %s: %s", key, esp_err_to_name(err));
     }
     return err;
+}
+
+esp_err_t settings_store_erase_all(void)
+{
+    ESP_RETURN_ON_FALSE(s_mutex != NULL, ESP_ERR_INVALID_STATE, TAG, "Not initialized");
+
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    s_erased = true;
+    esp_err_t err = nvs_erase_all(s_nvs);
+    if (err == ESP_OK) {
+        err = nvs_commit(s_nvs);
+    }
+    xSemaphoreGive(s_mutex);
+
+    ESP_RETURN_ON_ERROR(err, TAG, "Failed to erase the settings");
+    ESP_LOGW(TAG, "All settings erased");
+    return ESP_OK;
 }

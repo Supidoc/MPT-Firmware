@@ -83,6 +83,17 @@ typedef struct {
 } gui_settings_service_t;
 
 /**
+ * @brief Device-level actions. Called from the LVGL task.
+ */
+typedef struct {
+    /**
+     * Erase all counters and settings, mark the clock as not set and restart, so the device boots
+     * like the first time. Does not return on the device.
+     */
+    void (*factory_reset)(void);
+} gui_system_service_t;
+
+/**
  * @brief Everything the GUI needs from the rest of the firmware. Any callback may be NULL.
  */
 typedef struct {
@@ -90,6 +101,7 @@ typedef struct {
     gui_clock_service_t clock;
     gui_display_service_t display;
     gui_settings_service_t settings;
+    gui_system_service_t system;
 } gui_services_t;
 
 #ifdef __cplusplus
