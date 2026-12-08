@@ -46,7 +46,7 @@ typedef void (*gui_text_input_done_cb_t)(const char *text, void *user_data);
 /**
  * @brief Show the text input dialog: a title, one cell per character and Cancel / Save.
  *        Keys in the cells: Up/Down change the character at the cursor (holding repeats),
- *        Left/Right move the cursor, Prev/Next move to the buttons, Esc cancels.
+ *        Left/Right move the cursor (past the first or last cell to the buttons), Esc cancels.
  *        Save refuses an empty text (it then reads "Name?"); trailing spaces are removed.
  *        gui_modal_cancel_open() closes it like Cancel. Must be called from the LVGL task.
  * @param title     Text above the cells; copied by the dialog.

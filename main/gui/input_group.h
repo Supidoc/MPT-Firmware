@@ -33,6 +33,12 @@ lv_indev_t *gui_input_next_keypad(lv_indev_t *indev);
  */
 void gui_input_set_group(lv_group_t *group);
 
+/**
+ * @brief Make every keypad whose key is currently pressed ignore that press until it is released,
+ *        e.g. after the screen content was replaced, so the release does not click a new widget.
+ */
+void gui_input_wait_release(void);
+
 #ifdef __cplusplus
 }
 #endif

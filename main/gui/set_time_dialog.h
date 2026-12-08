@@ -34,7 +34,7 @@ typedef void (*gui_set_time_saved_cb_t)(void *user_data);
 /**
  * @brief Show the set-time dialog: fields for hour, minute, day, month and year plus Cancel / Save.
  *        Starts with the current local time, or 2026-01-01 00:00 if the clock is not valid.
- *        Keys: Up/Down change the focused field, Left/Right/Prev/Next move between fields,
+ *        Keys: Up/Down change the focused field, Left/Right move between fields and buttons,
  *        Esc cancels. Must be called from the LVGL task.
  * @param clock     Clock service used to check validity and to save; must stay valid. NULL (or a NULL
  *                  set_local) only closes the dialog on Save.

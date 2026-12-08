@@ -279,8 +279,8 @@ static void gui_text_input_cancel_cb(lv_event_t *e)
 }
 
 /**
- * @brief Up/Down change the character, Left/Right move the cursor, Esc cancels.
- *        Prev/Next are handled by the keypad input device itself. Enter is not used for moving:
+ * @brief Up/Down change the character, Left/Right move the cursor (past the first or last cell
+ *        to the buttons), Esc cancels. Enter is not used for moving:
  *        LVGL sends the click on key release to whatever is focused then, e.g. Save.
  */
 static void gui_text_input_cells_key_cb(lv_event_t *e)
@@ -293,10 +293,18 @@ static void gui_text_input_cells_key_cb(lv_event_t *e)
         gui_text_input_step_char(-1);
         break;
     case LV_KEY_LEFT:
-        gui_text_input_move_cursor(-1);
+        if (s_dialog.cursor == 0) {
+            lv_group_focus_prev(gui_modal_get_group(s_dialog.modal));
+        } else {
+            gui_text_input_move_cursor(-1);
+        }
         break;
     case LV_KEY_RIGHT:
-        gui_text_input_move_cursor(1);
+        if (s_dialog.cursor + 1 >= s_dialog.max_len) {
+            lv_group_focus_next(gui_modal_get_group(s_dialog.modal));
+        } else {
+            gui_text_input_move_cursor(1);
+        }
         break;
     case LV_KEY_ESC:
         gui_text_input_close();

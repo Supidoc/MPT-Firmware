@@ -44,7 +44,7 @@ typedef void (*gui_option_changed_cb_t)(int32_t value, void *user_data);
 /**
  * @brief Create a full-width row "label   < value >" and add it to group. While focused it is
  *        filled with the focus color. Keys: Left/Right pick the previous/next choice (stopping at
- *        the ends), Up/Down move the focus within the group (Prev/Next do so through the keypad).
+ *        the ends), Up/Down move the focus within the group.
  *        Other keys (e.g. Esc) are left to further LV_EVENT_KEY handlers of the row.
  * @param parent    Container to create the row in.
  * @param group     Focus group to add the row to; may be NULL.

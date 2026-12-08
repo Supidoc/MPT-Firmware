@@ -29,3 +29,12 @@ void gui_input_set_group(lv_group_t *group)
         lv_indev_set_group(indev, group);
     }
 }
+
+void gui_input_wait_release(void)
+{
+    for (lv_indev_t *indev = gui_input_next_keypad(NULL); indev != NULL; indev = gui_input_next_keypad(indev)) {
+        if (lv_indev_get_state(indev) == LV_INDEV_STATE_PRESSED) {
+            lv_indev_wait_release(indev);
+        }
+    }
+}

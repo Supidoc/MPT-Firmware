@@ -23,8 +23,9 @@
 #define GUI_DIALOG_WIDTH 260
 #define GUI_DIALOG_BORDER_WIDTH 2
 #define GUI_DIALOG_PAD 4 /* vertical padding of compact dialogs */
-#define GUI_SETTINGS_BUTTON_WIDTH 24
-#define GUI_STATUS_BAR_GAP 6 /* between the settings button and the clock */
+#define GUI_STATUS_BAR_GAP 8 /* between the clock and the battery */
+#define GUI_STATUS_BAR_TITLE_WIDTH 220
+#define GUI_CONTENT_HEIGHT 122 /* app area below the status bar */
 #define GUI_COUNTERS_VISIBLE 3 /* cards visible at once; more scroll horizontally */
 #define GUI_SET_TIME_DIALOG_WIDTH 300
 #define GUI_SET_TIME_DIALOG_PAD 4
@@ -46,9 +47,16 @@
 #define GUI_TEXT_CELL_WIDTH 20
 #define GUI_TEXT_CELL_HEIGHT 26
 #define GUI_TEXT_CELL_GAP 2
+#define GUI_FOCUS_BORDER_WIDTH 2 /* focus frame of tiles and counter cards */
+#define GUI_HOME_COLUMNS 4
+#define GUI_HOME_TILE_WIDTH 88
+#define GUI_HOME_TILE_HEIGHT 96
+#define GUI_HOME_TILE_GAP 12
+#define GUI_HOME_TILE_RADIUS 8
 
 /* Colors (0xRRGGBB, use with lv_color_hex) */
 #define GUI_COLOR_CONTENT_BG 0x101827
 #define GUI_COLOR_FOCUS 0x00AEEF
 #define GUI_COLOR_FIELD_BG 0x3A4250
 #define GUI_COLOR_SECONDARY_TEXT 0x9AA4B2 /* labels next to values */
+#define GUI_COLOR_CARD_BG 0x282B30 /* tiles and counter cards, like the theme's cards */

@@ -22,10 +22,10 @@
 #include "display.h"
 #include "gui.h"
 #include "i2c.h"
-#include "idle.h"
 #include "input.h"
 #include "rv8263.h"
 #include "settings_store.h"
+#include "shell.h"
 #include "spi2.h"
 
 /************************************
@@ -133,7 +133,7 @@ static void app_ui_init(lv_display_t *display)
     (void)display;
 
     gui_init(&s_gui_services);
-    input_create_keypad_indev(gui_get_input_group(), gui_idle_filter_key);
+    input_create_keypad_indev(gui_get_input_group(), gui_shell_filter_key);
 }
 
 /**

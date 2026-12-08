@@ -1,6 +1,6 @@
 /************************************************************
  * @file    status_bar.c
- * @brief   Top status bar: settings button, clock, battery state of charge and charging indicator
+ * @brief   Top status bar: title of the current screen, clock, battery state of charge and charging indicator
  * @author  dg
  * @date    12 Nov 2026
  ************************************************************/
@@ -16,8 +16,7 @@
 /************************************
  *     Private Macros / Defines    *
  ************************************/
-#define GUI_STATUS_BAR_CHARGE_ICON_GAP -10
-#define TAG "status_bar"
+#define GUI_STATUS_BAR_CHARGE_ICON_GAP 2
 
 /***************************
  *     Private Typedefs     *
@@ -36,8 +35,6 @@ typedef struct {
  *****************************************/
 static void gui_battery_label_cb(lv_observer_t *observer, lv_subject_t *subject);
 static void gui_battery_charge_cb(lv_observer_t *observer, lv_subject_t *subject);
-static lv_obj_t *gui_settings_button_create(lv_obj_t *parent);
-static void gui_settings_clicked_cb(lv_event_t *e);
 
 /****************************
  *     Public Variables     *
@@ -47,8 +44,7 @@ static void gui_settings_clicked_cb(lv_event_t *e);
  *     Private Variables     *
  *****************************/
 
-static gui_status_bar_settings_cb_t s_settings_cb = NULL;
-static void *s_settings_user_data = NULL;
+static lv_obj_t *s_title = NULL;
 
 /** Ordered from highest to lowest threshold. */
 static const gui_battery_icon_t s_battery_icons[] = {
@@ -63,7 +59,7 @@ static const gui_battery_icon_t s_battery_icons[] = {
  *     Public Function Implementations     *
  *******************************************/
 
-lv_obj_t *gui_status_bar_create(lv_obj_t *parent, const gui_clock_service_t *clock, lv_group_t *group)
+lv_obj_t *gui_status_bar_create(lv_obj_t *parent, const gui_clock_service_t *clock)
 {
     if (parent == NULL) {
         return NULL;
@@ -84,72 +80,47 @@ lv_obj_t *gui_status_bar_create(lv_obj_t *parent, const gui_clock_service_t *clo
     lv_obj_set_style_radius(content, 0, LV_STATE_DEFAULT);
     lv_obj_align(content, LV_ALIGN_BOTTOM_MID, 0, 0);
 
-    lv_obj_t *settings_btn = gui_settings_button_create(status_bar);
-    lv_obj_align(settings_btn, LV_ALIGN_LEFT_MID, 0, 0);
-    if (group != NULL) {
-        lv_group_add_obj(group, settings_btn);
-    }
+    s_title = lv_label_create(status_bar);
+    lv_obj_set_width(s_title, GUI_STATUS_BAR_TITLE_WIDTH);
+    lv_label_set_long_mode(s_title, LV_LABEL_LONG_MODE_DOTS);
+    lv_label_set_text_static(s_title, "");
+    lv_obj_align(s_title, LV_ALIGN_LEFT_MID, 0, 0);
 
-    lv_obj_t *clock_label = gui_clock_widget_create(status_bar, clock);
-    lv_obj_align_to(clock_label, settings_btn, LV_ALIGN_OUT_RIGHT_MID, GUI_STATUS_BAR_GAP, 0);
+    // Clock, charging icon and battery in a row from the right edge: the row follows their
+    // changing widths, and a hidden charging icon takes no space
+    lv_obj_t *right = lv_obj_create(status_bar);
+    lv_obj_remove_style_all(right);
+    lv_obj_set_size(right, LV_SIZE_CONTENT, LV_PCT(100));
+    lv_obj_set_flex_flow(right, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(right, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(right, GUI_STATUS_BAR_GAP, 0);
+    lv_obj_set_scrollable(right, false);
+    lv_obj_align(right, LV_ALIGN_RIGHT_MID, 0, 0);
+
+    gui_clock_widget_create(right, clock);
 
     // Adding an observer calls the callback once, so the label starts with the current value
-    lv_obj_t *battery_label = lv_label_create(status_bar);
-    lv_obj_align(battery_label, LV_ALIGN_RIGHT_MID, 0, 0);
-    lv_subject_add_observer_obj(battery->state_of_charge_percent, gui_battery_label_cb, battery_label, NULL);
-
-    lv_obj_t *charge_label = lv_label_create(status_bar);
-    lv_label_set_text(charge_label, LV_SYMBOL_CHARGE);
-    lv_obj_align_to(charge_label, battery_label, LV_ALIGN_OUT_LEFT_MID, GUI_STATUS_BAR_CHARGE_ICON_GAP, 0);
+    lv_obj_t *charge_label = lv_label_create(right);
+    lv_label_set_text_static(charge_label, LV_SYMBOL_CHARGE);
+    lv_obj_set_style_margin_right(charge_label, GUI_STATUS_BAR_CHARGE_ICON_GAP - GUI_STATUS_BAR_GAP, 0);
     lv_subject_add_observer_obj(battery->is_charging, gui_battery_charge_cb, charge_label, NULL);
+
+    lv_obj_t *battery_label = lv_label_create(right);
+    lv_subject_add_observer_obj(battery->state_of_charge_percent, gui_battery_label_cb, battery_label, NULL);
 
     return content;
 }
 
-void gui_status_bar_set_settings_cb(gui_status_bar_settings_cb_t cb, void *user_data)
+void gui_status_bar_set_title(const char *title)
 {
-    s_settings_cb = cb;
-    s_settings_user_data = user_data;
+    if (s_title != NULL) {
+        lv_label_set_text_static(s_title, title != NULL ? title : "");
+    }
 }
 
 /********************************************
  *     Private Function Implementations     *
  ********************************************/
-
-/**
- * @brief Create the gear button: flat like plain status bar text, with a border only when focused.
- */
-static lv_obj_t *gui_settings_button_create(lv_obj_t *parent)
-{
-    lv_obj_t *btn = lv_button_create(parent);
-    lv_obj_set_size(btn, GUI_SETTINGS_BUTTON_WIDTH, GUI_STATUS_BAR_HEIGHT);
-    lv_obj_set_style_pad_all(btn, 0, 0);
-    lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_shadow_width(btn, 0, 0);
-    lv_obj_set_style_border_width(btn, 0, 0);
-    lv_obj_set_style_border_width(btn, GUI_DIALOG_BORDER_WIDTH, LV_STATE_FOCUSED);
-    lv_obj_set_style_border_color(btn, lv_color_hex(GUI_COLOR_FOCUS), LV_STATE_FOCUSED);
-    lv_obj_set_style_outline_width(btn, 0, LV_STATE_FOCUS_KEY); // the border marks focus; an outline would be clipped
-    lv_obj_set_style_text_color(btn, lv_obj_get_style_text_color(parent, LV_PART_MAIN), 0);
-    lv_obj_add_event_cb(btn, gui_settings_clicked_cb, LV_EVENT_CLICKED, NULL);
-
-    lv_obj_t *label = lv_label_create(btn);
-    lv_label_set_text_static(label, LV_SYMBOL_SETTINGS);
-    lv_obj_center(label);
-
-    return btn;
-}
-
-static void gui_settings_clicked_cb(lv_event_t *e)
-{
-    (void)e;
-
-    if (s_settings_cb != NULL) {
-        s_settings_cb(s_settings_user_data);
-    } else {
-        LV_LOG_USER("%s: no settings screen yet", TAG);
-    }
-}
 
 /**
  * @brief Update the battery label with the state of charge and a matching battery icon.

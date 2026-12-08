@@ -1,6 +1,6 @@
 /************************************************************
- * @file    settings.c
- * @brief   Settings screen: date and time, display, battery details and the counter list
+ * @file    settings_app.c
+ * @brief   Settings app: date and time, display, battery details and the counter list
  * @author  dg
  * @date    08 Dec 2026
  ************************************************************/
@@ -8,17 +8,16 @@
 /********************
  *     Includes    *
  ********************/
-#include "settings.h"
+#include "settings_app.h"
 #include <stdio.h>
 #include <string.h>
 #include "action_dialog.h"
 #include "battery_subjects.h"
 #include "clock_widget.h"
 #include "confirm_dialog.h"
-#include "gui.h"
+#include "counter_app.h"
 #include "gui_theme.h"
 #include "idle.h"
-#include "input_group.h"
 #include "modal.h"
 #include "option_row.h"
 #include "set_time_dialog.h"
@@ -99,7 +98,6 @@ typedef struct {
  */
 typedef struct {
     bool pending;
-    bool exit;                /**< Close the settings screen instead of showing a page. */
     gui_settings_page_t page;
     size_t focus;             /**< Index of the entry to focus. */
 } gui_settings_request_t;
@@ -108,7 +106,8 @@ typedef struct {
  *     Private Function Declarations     *
  *****************************************/
 static void gui_settings_request_page(gui_settings_page_t page, size_t focus);
-static void gui_settings_request_exit(void);
+static void gui_settings_create(lv_obj_t *content, lv_group_t *group);
+static void gui_settings_destroy(void);
 static void gui_settings_page_async_cb(void *user_data);
 static void gui_settings_show_page(gui_settings_page_t page, size_t focus);
 static void gui_settings_back(void);
@@ -152,11 +151,21 @@ static const gui_settings_root_entry_t s_root_entries[GUI_SETTINGS_ROOT_COUNT] =
     [GUI_SETTINGS_ROOT_COUNTERS]  = { LV_SYMBOL_LIST "  Counters", GUI_SETTINGS_PAGE_COUNTERS },
 };
 
+static const gui_app_t s_app = {
+    .id = GUI_APP_SETTINGS,
+    .name = "Settings",
+    .icon = LV_SYMBOL_SETTINGS,
+    .in_launcher = true,
+    .create = gui_settings_create,
+    .destroy = gui_settings_destroy,
+    .on_menu = NULL,
+};
+
 static const char *const s_page_titles[] = {
-    [GUI_SETTINGS_PAGE_ROOT]     = LV_SYMBOL_SETTINGS " Settings",
-    [GUI_SETTINGS_PAGE_DISPLAY]  = LV_SYMBOL_SETTINGS " Settings  " LV_SYMBOL_RIGHT "  Display",
-    [GUI_SETTINGS_PAGE_BATTERY]  = LV_SYMBOL_SETTINGS " Settings  " LV_SYMBOL_RIGHT "  Battery",
-    [GUI_SETTINGS_PAGE_COUNTERS] = LV_SYMBOL_SETTINGS " Settings  " LV_SYMBOL_RIGHT "  Counters",
+    [GUI_SETTINGS_PAGE_ROOT]     = "Settings",
+    [GUI_SETTINGS_PAGE_DISPLAY]  = "Settings  " LV_SYMBOL_RIGHT "  Display",
+    [GUI_SETTINGS_PAGE_BATTERY]  = "Settings  " LV_SYMBOL_RIGHT "  Battery",
+    [GUI_SETTINGS_PAGE_COUNTERS] = "Settings  " LV_SYMBOL_RIGHT "  Counters",
 };
 
 static const gui_option_t s_brightness_options[] = {
@@ -190,10 +199,7 @@ static const char *const s_counter_actions[GUI_SETTINGS_ACTION_COUNT] = {
 };
 
 static const gui_clock_service_t *s_clock = NULL;
-static lv_obj_t *s_screen = NULL;      /**< Settings screen, or NULL while closed. */
-static lv_obj_t *s_main_screen = NULL; /**< Screen to return to. */
-static lv_obj_t *s_title = NULL;
-static lv_obj_t *s_content = NULL;     /**< Holds the current page. */
+static lv_obj_t *s_content = NULL;     /**< Holds the current page; NULL while the app is not shown. */
 static lv_group_t *s_group = NULL;
 static gui_settings_page_t s_page = GUI_SETTINGS_PAGE_ROOT;
 static gui_settings_request_t s_request;
@@ -217,61 +223,29 @@ static bool s_styles_ready = false;
  *     Public Function Implementations     *
  *******************************************/
 
-void gui_settings_open(const gui_clock_service_t *clock)
+void gui_settings_init(const gui_clock_service_t *clock)
 {
-    if (s_screen != NULL) {
-        return;
-    }
-
     s_clock = clock;
-    s_main_screen = lv_screen_active();
-    s_group = lv_group_create();
-    lv_group_set_wrap(s_group, true);
-
-    s_screen = lv_obj_create(NULL);
-    lv_obj_set_scrollable(s_screen, false);
-
-    // Title bar styled like the main screen's status bar
-    lv_obj_t *bar = lv_obj_create(s_screen);
-    lv_obj_set_size(bar, LV_PCT(100), GUI_SETTINGS_TITLE_HEIGHT);
-    lv_obj_set_style_pad_ver(bar, 0, 0);
-    lv_obj_set_style_radius(bar, 0, 0);
-    lv_obj_set_style_border_width(bar, 0, 0);
-    lv_obj_set_scrollable(bar, false);
-
-    s_title = lv_label_create(bar);
-    lv_obj_align(s_title, LV_ALIGN_LEFT_MID, 0, 0);
-
-    lv_obj_t *hint = lv_label_create(bar);
-    lv_label_set_text_static(hint, "Esc: back");
-    lv_obj_set_style_text_color(hint, lv_color_hex(GUI_COLOR_SECONDARY_TEXT), 0);
-    lv_obj_align(hint, LV_ALIGN_RIGHT_MID, 0, 0);
-
-    s_content = lv_obj_create(s_screen);
-    lv_obj_remove_style_all(s_content);
-    lv_obj_set_size(s_content, LV_PCT(100), lv_obj_get_height(s_screen) - GUI_SETTINGS_TITLE_HEIGHT);
-    lv_obj_align(s_content, LV_ALIGN_BOTTOM_MID, 0, 0);
-    lv_obj_set_style_bg_color(s_content, lv_color_hex(GUI_COLOR_CONTENT_BG), 0);
-    lv_obj_set_style_bg_opa(s_content, LV_OPA_COVER, 0);
-    lv_obj_set_scrollable(s_content, false);
-
-    gui_settings_show_page(GUI_SETTINGS_PAGE_ROOT, 0);
-
-    lv_screen_load(s_screen);
-    gui_input_set_group(s_group);
 }
 
-void gui_settings_close(void)
+const gui_app_t *gui_settings_app(void)
 {
-    if (s_screen == NULL) {
-        return;
-    }
+    return &s_app;
+}
 
-    // A dialog keeps the settings group to restore, so it must not outlive it
-    if (!gui_modal_cancel_open()) {
-        return;
-    }
+/********************************************
+ *     Private Function Implementations     *
+ ********************************************/
 
+static void gui_settings_create(lv_obj_t *content, lv_group_t *group)
+{
+    s_content = content;
+    s_group = group;
+    gui_settings_show_page(GUI_SETTINGS_PAGE_ROOT, 0);
+}
+
+static void gui_settings_destroy(void)
+{
     lv_async_call_cancel(gui_settings_page_async_cb, NULL);
     lv_async_call_cancel(gui_settings_dialog_async_cb, NULL);
     s_request.pending = false;
@@ -280,30 +254,9 @@ void gui_settings_close(void)
         lv_timer_delete(s_battery_timer);
         s_battery_timer = NULL;
     }
-
-    gui_input_set_group(gui_get_input_group());
-    lv_screen_load(s_main_screen);
-
-    // Emptying the group first keeps the deletion from moving the focus through every widget
-    lv_group_remove_all_objs(s_group);
-    lv_obj_delete(s_screen);
-    lv_group_delete(s_group);
-    s_screen = NULL;
-    s_title = NULL;
     s_content = NULL;
     s_group = NULL;
-
-    gui_rebuild_counters();
 }
-
-bool gui_settings_is_open(void)
-{
-    return s_screen != NULL;
-}
-
-/********************************************
- *     Private Function Implementations     *
- ********************************************/
 
 /**
  * @brief Show a page once the current event is processed: its widgets, possibly the focused one,
@@ -311,21 +264,8 @@ bool gui_settings_is_open(void)
  */
 static void gui_settings_request_page(gui_settings_page_t page, size_t focus)
 {
-    s_request.exit = false;
     s_request.page = page;
     s_request.focus = focus;
-    if (!s_request.pending) {
-        s_request.pending = true;
-        lv_async_call(gui_settings_page_async_cb, NULL);
-    }
-}
-
-/**
- * @brief Close the settings screen once the current event is processed.
- */
-static void gui_settings_request_exit(void)
-{
-    s_request.exit = true;
     if (!s_request.pending) {
         s_request.pending = true;
         lv_async_call(gui_settings_page_async_cb, NULL);
@@ -336,16 +276,11 @@ static void gui_settings_page_async_cb(void *user_data)
 {
     (void)user_data;
 
-    if (s_screen == NULL || !s_request.pending) {
+    if (s_content == NULL || !s_request.pending) {
         return;
     }
     s_request.pending = false;
-
-    if (s_request.exit) {
-        gui_settings_close();
-    } else {
-        gui_settings_show_page(s_request.page, s_request.focus);
-    }
+    gui_settings_show_page(s_request.page, s_request.focus);
 }
 
 /**
@@ -363,7 +298,7 @@ static void gui_settings_show_page(gui_settings_page_t page, size_t focus)
     lv_obj_clean(s_content);
 
     s_page = page;
-    lv_label_set_text_static(s_title, s_page_titles[page]);
+    gui_shell_set_title(s_page_titles[page]);
 
     switch (page) {
     case GUI_SETTINGS_PAGE_ROOT:
@@ -384,14 +319,14 @@ static void gui_settings_show_page(gui_settings_page_t page, size_t focus)
 }
 
 /**
- * @brief Esc: from a page back to the root page (on the entry that opened it), from the root
- *        page back to the main screen.
+ * @brief B: from a page back to the root page (on the entry that opened it), from the root
+ *        page home.
  */
 static void gui_settings_back(void)
 {
     switch (s_page) {
     case GUI_SETTINGS_PAGE_ROOT:
-        gui_settings_request_exit();
+        gui_shell_home();
         break;
     case GUI_SETTINGS_PAGE_DISPLAY:
         gui_settings_request_page(GUI_SETTINGS_PAGE_ROOT, GUI_SETTINGS_ROOT_DISPLAY);
@@ -600,13 +535,13 @@ static void gui_settings_build_battery(void)
  */
 static void gui_settings_build_counters(void)
 {
-    const gui_counter_store_t *store = gui_get_counter_store();
+    const gui_counter_store_t *store = gui_counter_get_store();
     s_counter_count = store->list != NULL ? store->list(s_counters, GUI_COUNTER_MAX) : 0;
 
     lv_obj_t *list = gui_settings_create_list();
     for (size_t i = 0; i < s_counter_count; i++) {
         int32_t value = 0;
-        gui_get_counter_value(s_counters[i].id, &value);
+        gui_counter_get_value(s_counters[i].id, &value);
 
         char value_text[12];
         snprintf(value_text, sizeof(value_text), "%" LV_PRId32, value);
@@ -736,7 +671,7 @@ static void gui_settings_add_clicked_cb(lv_event_t *e)
 {
     (void)e;
 
-    const gui_counter_store_t *store = gui_get_counter_store();
+    const gui_counter_store_t *store = gui_counter_get_store();
     char name[GUI_COUNTER_NAME_MAX + 1];
 
     // With at most GUI_COUNTER_MAX - 1 counters, one of 1..GUI_COUNTER_MAX is free
@@ -876,7 +811,7 @@ static void gui_settings_dialog_async_cb(void *user_data)
 
     gui_settings_dialog_t dialog = s_pending_dialog;
     s_pending_dialog = GUI_SETTINGS_DIALOG_NONE;
-    if (s_screen == NULL || s_selected >= GUI_COUNTER_MAX) {
+    if (s_content == NULL || s_selected >= GUI_COUNTER_MAX) {
         return;
     }
 
@@ -903,7 +838,7 @@ static void gui_settings_dialog_async_cb(void *user_data)
 static void gui_settings_renamed_cb(const char *text, void *user_data)
 {
     (void)user_data;
-    const gui_counter_store_t *store = gui_get_counter_store();
+    const gui_counter_store_t *store = gui_counter_get_store();
     if (store->rename != NULL) {
         store->rename(s_counters[s_selected].id, text);
     }
@@ -914,10 +849,10 @@ static void gui_settings_reset_confirmed_cb(void *user_data)
 {
     (void)user_data;
     uint8_t id = s_counters[s_selected].id;
-    const gui_counter_store_t *store = gui_get_counter_store();
+    const gui_counter_store_t *store = gui_counter_get_store();
 
     // Normally the card's value is set (and saved by it); a counter without a card is saved directly
-    if (!gui_set_counter_value(id, 0) && store->save != NULL) {
+    if (!gui_counter_set_value(id, 0) && store->save != NULL) {
         store->save(id, 0);
     }
     gui_settings_counters_changed(s_selected);
@@ -926,7 +861,7 @@ static void gui_settings_reset_confirmed_cb(void *user_data)
 static void gui_settings_delete_confirmed_cb(void *user_data)
 {
     (void)user_data;
-    const gui_counter_store_t *store = gui_get_counter_store();
+    const gui_counter_store_t *store = gui_counter_get_store();
     if (store->remove != NULL) {
         store->remove(s_counters[s_selected].id);
     }
@@ -935,12 +870,12 @@ static void gui_settings_delete_confirmed_cb(void *user_data)
 }
 
 /**
- * @brief The counter list or a value changed: update the main screen's cards right away (so
+ * @brief The counter list or a value changed: update the counter app's list right away (so
  *        values stay attached to the right counters) and rebuild the counters page.
  * @param focus Index of the entry to focus on the rebuilt page.
  */
 static void gui_settings_counters_changed(size_t focus)
 {
-    gui_rebuild_counters();
+    gui_counter_reload();
     gui_settings_request_page(GUI_SETTINGS_PAGE_COUNTERS, focus);
 }

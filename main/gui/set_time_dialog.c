@@ -324,7 +324,7 @@ static void gui_set_time_cancel_cb(lv_event_t *e)
 
 /**
  * @brief Up/Down change the value; Left/Right move between fields; Esc cancels.
- *        Prev/Next are handled by the keypad input device itself. Enter is not used for moving:
+ *        Enter is not used for moving:
  *        LVGL sends the click on key release to whatever is focused then, e.g. Save.
  */
 static void gui_set_time_field_key_cb(lv_event_t *e)

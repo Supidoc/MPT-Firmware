@@ -269,61 +269,72 @@ menu "MPT Configuration"
 
   menu "Input Configuration"
 
+    # Game Boy-like layout: D-pad with center press on the left, Select and Start in the middle,
+    # B (lower) and A (higher) on the right. All buttons are active low with the internal pull-up.
+
     config INPUT_BUTTON_UP_GPIO
         int "Input Button Up GPIO"
-        default -1
+        default 47
         range -1 48
         help
-          GPIO number for the input button that represents "Up".
+          GPIO number for the D-pad "Up" button. -1 if not connected.
 
     config INPUT_BUTTON_DOWN_GPIO
         int "Input Button Down GPIO"
-        default -1
+        default 14
         range -1 48
         help
-          GPIO number for the input button that represents "Down".
+          GPIO number for the D-pad "Down" button. -1 if not connected.
 
     config INPUT_BUTTON_LEFT_GPIO
         int "Input Button Left GPIO"
-        default -1
+        default 38
         range -1 48
         help
-          GPIO number for the input button that represents "Left".
+          GPIO number for the D-pad "Left" button. -1 if not connected.
 
     config INPUT_BUTTON_RIGHT_GPIO
         int "Input Button Right GPIO"
-        default -1
+        default 21
         range -1 48
         help
-          GPIO number for the input button that represents "Right".
+          GPIO number for the D-pad "Right" button. -1 if not connected.
+
+    config INPUT_BUTTON_CENTER_GPIO
+        int "Input Button Center GPIO"
+        default 48
+        range -1 48
+        help
+          GPIO number for the D-pad center press. It acts exactly like A (Enter). -1 if not connected.
 
     config INPUT_BUTTON_NEXT_GPIO
-        int "Input Button Next GPIO"
-        default -1
+        int "Input Button Next (Start) GPIO"
+        default 12
         range -1 48
         help
-          GPIO number for the input button that represents "Next".
+          GPIO number for the right middle button, "Start": opens the options menu of the current screen.
+          -1 if not connected.
 
     config INPUT_BUTTON_PREV_GPIO
-        int "Input Button Previous GPIO"
-        default -1
+        int "Input Button Previous (Select) GPIO"
+        default 13
         range -1 48
         help
-          GPIO number for the input button that represents "Previous".
+          GPIO number for the left middle button, "Select": goes to the home screen. -1 if not connected.
 
     config INPUT_BUTTON_ENTER_GPIO
-        int "Input Button Enter GPIO"
-        default -1
+        int "Input Button Enter (A) GPIO"
+        default 10
         range -1 48
         help
-          GPIO number for the input button that represents "Enter".
+          GPIO number for the higher right button, "A": confirm. -1 if not connected.
 
     config INPUT_BUTTON_ESCAPE_GPIO
-        int "Input Button Escape GPIO"
-        default -1
+        int "Input Button Escape (B) GPIO"
+        default 11
         range -1 48
         help
-          GPIO number for the input button that represents "Escape".
+          GPIO number for the lower right button, "B": back; held for 1 s: home. -1 if not connected.
 
     endmenu
 

@@ -23,5 +23,8 @@ idf_component_register(SRCS "main.c"
                             "gui/option_row.c"
                             "gui/action_dialog.c"
                             "gui/text_input_dialog.c"
-                            "gui/settings.c"
-                       INCLUDE_DIRS "." "gui")
+                            "gui/shell.c"
+                            "gui/apps/home.c"
+                            "gui/apps/counter_app.c"
+                            "gui/apps/settings_app.c"
+                       INCLUDE_DIRS "." "gui" "gui/apps")
