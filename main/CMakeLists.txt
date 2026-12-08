@@ -18,4 +18,5 @@ idf_component_register(SRCS "main.c"
                             "gui/clock_widget.c"
                             "gui/set_time_dialog.c"
                             "gui/idle.c"
+                            "gui/fake_counter_store.c"
                        INCLUDE_DIRS "." "gui")

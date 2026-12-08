@@ -20,17 +20,40 @@
 extern "C" {
 #endif
 
+/***********************************
+ *     Public Macros / Defines     *
+ ***********************************/
+
+/** Maximum number of counters the main screen shows. */
+#define GUI_COUNTER_MAX 8
+
+/** Maximum counter name length in bytes, without the terminator. */
+#define GUI_COUNTER_NAME_MAX 12
+
 /***************************
  *     Public Typedefs     *
  ***************************/
 
 /**
- * @brief Persistence callbacks for the counter values. Called from the LVGL task.
+ * @brief One counter of the stored list.
  */
 typedef struct {
-    bool (*load)(size_t index, int32_t *value); /**< Return false if no value is stored. */
-    void (*save)(size_t index, int32_t value);  /**< Called on every change; may be debounced. */
-    void (*flush)(void);                        /**< Write pending values now; may be NULL. */
+    uint8_t id;                          /**< Stable id that load/save/rename/remove take. */
+    char name[GUI_COUNTER_NAME_MAX + 1]; /**< NUL-terminated, never empty. */
+} gui_counter_info_t;
+
+/**
+ * @brief Persistence callbacks for the counter list and values. Called from the LVGL task.
+ *        Names are truncated to GUI_COUNTER_NAME_MAX bytes; empty names are refused.
+ */
+typedef struct {
+    size_t (*list)(gui_counter_info_t *out, size_t max); /**< Copy the list in display order; return the count. */
+    bool (*add)(const char *name, uint8_t *id);          /**< Append a counter (value 0); false when full. */
+    bool (*rename)(uint8_t id, const char *name);        /**< false if the id is unknown. */
+    bool (*remove)(uint8_t id);                          /**< Delete a counter and its value. */
+    bool (*load)(uint8_t id, int32_t *value);            /**< Return false if no value is stored. */
+    void (*save)(uint8_t id, int32_t value);             /**< Called on every change; may be debounced. */
+    void (*flush)(void);                                 /**< Write pending values now; may be NULL. */
 } gui_counter_store_t;
 
 /**

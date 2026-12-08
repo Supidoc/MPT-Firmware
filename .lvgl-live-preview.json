@@ -7,7 +7,8 @@
         "./main/gui/confirm_dialog.c",
         "./main/gui/clock_widget.c",
         "./main/gui/set_time_dialog.c",
-        "./main/gui/idle.c"
+        "./main/gui/idle.c",
+        "./main/gui/fake_counter_store.c"
     ],
     "includePaths": [
         "./main/gui"

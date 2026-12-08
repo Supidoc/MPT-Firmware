@@ -1,6 +1,6 @@
 /************************************************************
  * @file    clock_widget.h
- * @brief   Status bar clock ("HH:MM  DD.MM."); Enter opens the set-time dialog
+ * @brief   Status bar clock ("HH:MM  DD.MM."), display only
  * @author  dg
  * @date    08 Dec 2026
  ************************************************************/
@@ -22,19 +22,18 @@ extern "C" {
  **************************************/
 
 /**
- * @brief Create the clock: a flat, focusable button showing local time and date, or "--:--" while
- *        the clock is not valid. The label is redrawn only when the minute changes.
+ * @brief Create the clock: a label showing local time and date, or "--:--" while the clock is
+ *        not valid. The label is redrawn only when the minute changes.
  * @param parent Container to create the widget in (only one clock widget is supported).
  * @param clock  Clock service; must stay valid. NULL treats the system time as valid.
- * @return The button, so the caller can position it and add it to a focus group.
+ * @return The label, so the caller can position it.
  */
 lv_obj_t *gui_clock_widget_create(lv_obj_t *parent, const gui_clock_service_t *clock);
 
 /**
- * @brief Open the set-time dialog, as Enter on the widget does. The clock refreshes after a save.
- * @return true if the dialog was shown.
+ * @brief Redraw the clock now, e.g. after the time was set.
  */
-bool gui_clock_widget_open_set_time(void);
+void gui_clock_widget_refresh(void);
 
 #ifdef __cplusplus
 }

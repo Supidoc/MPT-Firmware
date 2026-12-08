@@ -22,8 +22,9 @@
 #define GUI_COUNTER_PANEL_PAD_VER 4
 #define GUI_DIALOG_WIDTH 260
 #define GUI_DIALOG_BORDER_WIDTH 2
-#define GUI_CLOCK_WIDGET_WIDTH 110 /* fits "00:00  00.00." */
-#define GUI_CLOCK_WIDGET_PAD_HOR 4
+#define GUI_SETTINGS_BUTTON_WIDTH 24
+#define GUI_STATUS_BAR_GAP 6 /* between the settings button and the clock */
+#define GUI_COUNTERS_VISIBLE 3 /* cards visible at once; more scroll horizontally */
 #define GUI_SET_TIME_DIALOG_WIDTH 300
 #define GUI_SET_TIME_DIALOG_PAD 4
 #define GUI_TIME_FIELD_WIDTH 34

@@ -7,6 +7,7 @@
 /********************
  *     Includes    *
  ********************/
+#include <string.h>
 #include "sdkconfig.h"
 #include "esp_err.h"
 #include "esp_log.h"
@@ -32,6 +33,9 @@
  ************************************/
 #define DEBUG_LED_BLINK_PERIOD_MS 1000
 
+_Static_assert(GUI_COUNTER_MAX == COUNTER_STORE_MAX_COUNTERS, "GUI and store counter limits differ");
+_Static_assert(GUI_COUNTER_NAME_MAX == COUNTER_NAME_MAX, "GUI and store name lengths differ");
+
 /*****************************************
  *     Private Function Declarations     *
  *****************************************/
@@ -39,6 +43,7 @@ static void app_ui_init(lv_display_t *display);
 static bool app_clock_set_local(const struct tm *local);
 static void app_set_backlight(uint8_t percent, uint32_t fade_ms);
 static void app_settings_set(const char *key, int32_t value);
+static size_t app_counter_list(gui_counter_info_t *out, size_t max);
 #if CONFIG_DEBUG_LED_ON
 static void debug_led_task(void *arg);
 #endif
@@ -53,6 +58,10 @@ static rv8263_handle_t s_rv8263_handle;
 /** What the GUI may use: counter and settings persistence in NVS, the RTC-backed clock and the backlight. */
 static const gui_services_t s_gui_services = {
     .counter_store = {
+        .list = app_counter_list,
+        .add = counter_store_add,
+        .rename = counter_store_rename,
+        .remove = counter_store_delete,
         .load = counter_store_load,
         .save = counter_store_save,
         .flush = counter_store_flush,
@@ -152,6 +161,22 @@ static void app_settings_set(const char *key, int32_t value)
 static bool app_clock_set_local(const struct tm *local)
 {
     return clock_set_local(local) == ESP_OK;
+}
+
+/**
+ * @brief Adapt counter_store_get_list() to the GUI's ESP-free counter info type.
+ */
+static size_t app_counter_list(gui_counter_info_t *out, size_t max)
+{
+    counter_store_info_t list[COUNTER_STORE_MAX_COUNTERS];
+    size_t count = counter_store_get_list(list, COUNTER_STORE_MAX_COUNTERS);
+    count = count < max ? count : max;
+
+    for (size_t i = 0; i < count; i++) {
+        out[i].id = list[i].id;
+        strlcpy(out[i].name, list[i].name, sizeof(out[i].name));
+    }
+    return count;
 }
 
 #if CONFIG_DEBUG_LED_ON

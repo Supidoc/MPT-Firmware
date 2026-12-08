@@ -1,6 +1,6 @@
 /************************************************************
  * @file    clock_widget.c
- * @brief   Status bar clock ("HH:MM  DD.MM."); Enter opens the set-time dialog
+ * @brief   Status bar clock ("HH:MM  DD.MM."), display only
  * @author  dg
  * @date    08 Dec 2026
  ************************************************************/
@@ -10,8 +10,6 @@
  ********************/
 #include "clock_widget.h"
 #include <time.h>
-#include "gui_theme.h"
-#include "set_time_dialog.h"
 
 /************************************
  *     Private Macros / Defines    *
@@ -38,8 +36,6 @@ typedef struct {
  *****************************************/
 static void gui_clock_refresh(bool force);
 static void gui_clock_timer_cb(lv_timer_t *timer);
-static void gui_clock_clicked_cb(lv_event_t *e);
-static void gui_clock_saved_cb(void *user_data);
 
 /*****************************
  *     Private Variables     *
@@ -57,31 +53,16 @@ lv_obj_t *gui_clock_widget_create(lv_obj_t *parent, const gui_clock_service_t *c
         .shown_minute = -1,
     };
 
-    // Flat button: looks like plain status bar text, shows a border only when focused
-    lv_obj_t *btn = lv_button_create(parent);
-    lv_obj_set_size(btn, GUI_CLOCK_WIDGET_WIDTH, GUI_STATUS_BAR_HEIGHT);
-    lv_obj_set_style_pad_all(btn, 0, 0);
-    lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_shadow_width(btn, 0, 0);
-    lv_obj_set_style_border_width(btn, 0, 0);
-    lv_obj_set_style_border_width(btn, GUI_DIALOG_BORDER_WIDTH, LV_STATE_FOCUSED);
-    lv_obj_set_style_border_color(btn, lv_color_hex(GUI_COLOR_FOCUS), LV_STATE_FOCUSED);
-    lv_obj_set_style_outline_width(btn, 0, LV_STATE_FOCUS_KEY); // the border marks focus; an outline would be clipped
-    lv_obj_set_style_pad_hor(btn, GUI_CLOCK_WIDGET_PAD_HOR, 0);
-    lv_obj_set_style_text_color(btn, lv_obj_get_style_text_color(parent, LV_PART_MAIN), 0);
-    lv_obj_add_event_cb(btn, gui_clock_clicked_cb, LV_EVENT_CLICKED, NULL);
-
-    s_widget.label = lv_label_create(btn);
-    lv_obj_align(s_widget.label, LV_ALIGN_LEFT_MID, 0, 0);
+    s_widget.label = lv_label_create(parent);
     gui_clock_refresh(true);
 
     lv_timer_create(gui_clock_timer_cb, GUI_CLOCK_POLL_PERIOD_MS, NULL);
-    return btn;
+    return s_widget.label;
 }
 
-bool gui_clock_widget_open_set_time(void)
+void gui_clock_widget_refresh(void)
 {
-    return gui_set_time_dialog_show(s_widget.clock, gui_clock_saved_cb, NULL);
+    gui_clock_refresh(true);
 }
 
 /********************************************
@@ -123,16 +104,4 @@ static void gui_clock_timer_cb(lv_timer_t *timer)
 {
     (void)timer;
     gui_clock_refresh(false);
-}
-
-static void gui_clock_clicked_cb(lv_event_t *e)
-{
-    (void)e;
-    gui_clock_widget_open_set_time();
-}
-
-static void gui_clock_saved_cb(void *user_data)
-{
-    (void)user_data;
-    gui_clock_refresh(true);
 }
