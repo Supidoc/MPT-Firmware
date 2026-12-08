@@ -30,6 +30,9 @@ extern "C" {
 /** Maximum counter name length in bytes, without the terminator. */
 #define GUI_COUNTER_NAME_MAX 12
 
+/** Most buckets gui_history_service_t.get() returns (the Hour range). */
+#define GUI_HISTORY_MAX_POINTS 60
+
 /***************************
  *     Public Typedefs     *
  ***************************/
@@ -55,6 +58,33 @@ typedef struct {
     void (*save)(uint8_t id, int32_t value);             /**< Called on every change; may be debounced. */
     void (*flush)(void);                                 /**< Write pending values now; may be NULL. */
 } gui_counter_store_t;
+
+/**
+ * @brief Ranges of a counter's history.
+ */
+typedef enum {
+    GUI_HISTORY_RANGE_HOUR,  /**< Last 60 minutes, one bucket per minute. */
+    GUI_HISTORY_RANGE_DAY,   /**< Last 24 hours, one bucket per hour. */
+    GUI_HISTORY_RANGE_WEEK,  /**< Last 7 days, one bucket per day. */
+    GUI_HISTORY_RANGE_MONTH, /**< Last 30 days, one bucket per day. */
+    GUI_HISTORY_RANGE_YEAR,  /**< Last 12 calendar months, one bucket per month. */
+    GUI_HISTORY_RANGE_COUNT,
+} gui_history_range_t;
+
+/**
+ * @brief Counter history callbacks: net counts per time bucket. Called from the LVGL task.
+ */
+typedef struct {
+    /** Add a net change (+1 per count, -1 per correction) to the current buckets of a counter. */
+    void (*record)(uint8_t id, int32_t delta);
+    /**
+     * Copy the buckets of a range up to now, oldest first and the current one last, and the start
+     * time of the first one (may be NULL). Returns the number of buckets (at most max).
+     */
+    size_t (*get)(uint8_t id, gui_history_range_t range, int32_t *out, size_t max, time_t *first_bucket_start);
+    void (*clear)(uint8_t id); /**< Erase a counter's history. */
+    void (*flush)(void);       /**< Save pending history now; may be NULL. */
+} gui_history_service_t;
 
 /**
  * @brief Wall-clock callbacks. Called from the LVGL task.
@@ -98,6 +128,7 @@ typedef struct {
  */
 typedef struct {
     gui_counter_store_t counter_store;
+    gui_history_service_t history;
     gui_clock_service_t clock;
     gui_display_service_t display;
     gui_settings_service_t settings;

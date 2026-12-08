@@ -85,7 +85,21 @@ bool gui_action_dialog_show(const char *title, const char *const *actions, size_
 
     // Tighter than the theme's padding: a smaller box is faster to draw and to uncover again
     lv_obj_set_style_pad_ver(lv_msgbox_get_content(box), GUI_DIALOG_PAD, 0);
-    lv_obj_set_style_pad_ver(lv_msgbox_get_footer(box), GUI_DIALOG_PAD, 0);
+    lv_obj_t *footer = lv_msgbox_get_footer(box);
+    lv_obj_set_style_pad_ver(footer, GUI_DIALOG_PAD, 0);
+
+    if (count + 1 > GUI_ACTION_DIALOG_ROW_MAX) {
+        // Wrap into rows of buttons as high as in a single row (the footer has a fixed height
+        // and the buttons fill it)
+        lv_obj_update_layout(box);
+        int32_t button_height = lv_obj_get_content_height(footer);
+        lv_obj_set_flex_flow(footer, LV_FLEX_FLOW_ROW_WRAP);
+        lv_obj_set_style_pad_row(footer, GUI_DIALOG_PAD, 0);
+        lv_obj_set_height(footer, LV_SIZE_CONTENT);
+        for (uint32_t i = 0; i < lv_obj_get_child_count(footer); i++) {
+            lv_obj_set_height(lv_obj_get_child(footer, (int32_t)i), button_height);
+        }
+    }
 
     gui_modal_show(modal, first);
     return true;

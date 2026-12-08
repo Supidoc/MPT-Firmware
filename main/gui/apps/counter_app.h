@@ -27,14 +27,18 @@ extern "C" {
 /**
  * @brief Set up the counter values and load the counter list. Call once from the LVGL task
  *        before the app is launched.
- * @param store Counter persistence; must stay valid.
+ * @param store   Counter persistence; must stay valid.
+ * @param history Counter history (counts recorded, History view); must stay valid. NULL: no history.
  */
-void gui_counter_init(const gui_counter_store_t *store);
+void gui_counter_init(const gui_counter_store_t *store, const gui_history_service_t *history);
 
 /**
  * @brief The counter app (GUI_APP_COUNTER). Keys: Left/Right select a card (it is scrolled into
  *        view), Up or A counts the selected counter up, Down counts it down (holding Up/Down
- *        repeats), Start opens the options (Rename, Reset, Delete, Add counter), B goes home.
+ *        repeats), Start opens the options (History, Rename, Reset, Clear history, Delete, Add
+ *        counter), B goes home. Counting is recorded in the history; a reset is not.
+ *        History shows the counter's history view (see counter_history_view.h) in place of the
+ *        cards; B there returns to the cards.
  */
 const gui_app_t *gui_counter_app(void);
 

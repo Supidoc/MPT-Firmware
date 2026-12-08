@@ -22,7 +22,10 @@ extern "C" {
  ***********************************/
 
 /** Maximum number of actions, not counting Cancel. */
-#define GUI_ACTION_DIALOG_MAX_ACTIONS 4
+#define GUI_ACTION_DIALOG_MAX_ACTIONS 6
+
+/** Buttons (with Cancel) that are shown in one row; more wrap into a second row. */
+#define GUI_ACTION_DIALOG_ROW_MAX 5
 
 /***************************
  *     Public Typedefs     *
@@ -42,7 +45,8 @@ typedef void (*gui_action_cb_t)(size_t index, void *user_data);
 
 /**
  * @brief Show a modal dialog with a title and one button per action followed by "Cancel".
- *        The first action is focused. The D-pad moves between the buttons, A chooses the focused
+ *        More than GUI_ACTION_DIALOG_ROW_MAX buttons wrap into a second row. The first action is
+ *        focused. The D-pad moves between the buttons, A chooses the focused
  *        one; B, "Cancel" and gui_modal_cancel_open() close it without calling on_action.
  *        Must be called from the LVGL task.
  * @param title     Text above the buttons; copied by the dialog.

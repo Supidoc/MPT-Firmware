@@ -23,7 +23,7 @@ extern "C" {
  ***********************************/
 
 /** Maximum number of footer buttons added with gui_modal_add_button(). */
-#define GUI_MODAL_MAX_BUTTONS 6
+#define GUI_MODAL_MAX_BUTTONS 8
 
 /*
  * Keys in every dialog:

@@ -13,6 +13,7 @@
 #include "clock_widget.h"
 #include "counter_app.h"
 #include "fake_counter_store.h"
+#include "fake_history.h"
 #include "home.h"
 #include "intro.h"
 #include "idle.h"
@@ -36,6 +37,7 @@ void lvgl_live_preview_init(void);
  *     Private Variables     *
  *****************************/
 static const gui_clock_service_t *s_clock = NULL;
+static const gui_history_service_t *s_history = NULL;
 static bool s_ask_for_time = false; /**< The clock is not set: ask once the first real app is shown. */
 
 /*******************************************
@@ -50,7 +52,8 @@ void gui_init(const gui_services_t *services)
     gui_battery_subjects_init();
     gui_shell_init(s_clock, settings);
 
-    gui_counter_init(services != NULL ? &services->counter_store : gui_fake_counter_store());
+    s_history = services != NULL ? &services->history : gui_fake_history();
+    gui_counter_init(services != NULL ? &services->counter_store : gui_fake_counter_store(), s_history);
     gui_settings_init(s_clock, services != NULL ? &services->system : NULL);
 
     // Registration order is the launcher's tile order
@@ -115,13 +118,16 @@ static void gui_time_saved_cb(void *user_data)
 }
 
 /**
- * @brief Screen turned off: close dialogs without saving. The current app stays open.
- *        A dialog that must stay open (the clock is not set) keeps everything as it is.
+ * @brief Screen turned off: close dialogs without saving and save the counter history. The current
+ *        app stays open. A dialog that must stay open (the clock is not set) keeps everything as it is.
  */
 static void gui_sleep_cb(void *user_data)
 {
     (void)user_data;
     gui_modal_cancel_open();
+    if (s_history->flush != NULL) {
+        s_history->flush();
+    }
 }
 
 #ifdef LVGL_LIVE_PREVIEW

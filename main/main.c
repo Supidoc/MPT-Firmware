@@ -37,6 +37,12 @@
 
 _Static_assert(GUI_COUNTER_MAX == COUNTER_STORE_MAX_COUNTERS, "GUI and store counter limits differ");
 _Static_assert(GUI_COUNTER_NAME_MAX == COUNTER_NAME_MAX, "GUI and store name lengths differ");
+_Static_assert(GUI_HISTORY_RANGE_HOUR == (int)COUNTER_HISTORY_RANGE_HOUR
+               && GUI_HISTORY_RANGE_DAY == (int)COUNTER_HISTORY_RANGE_DAY
+               && GUI_HISTORY_RANGE_WEEK == (int)COUNTER_HISTORY_RANGE_WEEK
+               && GUI_HISTORY_RANGE_MONTH == (int)COUNTER_HISTORY_RANGE_MONTH
+               && GUI_HISTORY_RANGE_YEAR == (int)COUNTER_HISTORY_RANGE_YEAR, "GUI and history ranges differ");
+_Static_assert(GUI_HISTORY_MAX_POINTS >= COUNTER_HISTORY_MAX_POINTS, "GUI history buffer too small");
 
 /*****************************************
  *     Private Function Declarations     *
@@ -47,6 +53,10 @@ static void app_set_backlight(uint8_t percent, uint32_t fade_ms);
 static void app_settings_set(const char *key, int32_t value);
 static size_t app_counter_list(gui_counter_info_t *out, size_t max);
 static bool app_counter_add(const char *name, uint8_t *id);
+static void app_history_record(uint8_t id, int32_t delta);
+static size_t app_history_get(uint8_t id, gui_history_range_t range, int32_t *out, size_t max,
+                              time_t *first_bucket_start);
+static void app_history_clear(uint8_t id);
 static void app_factory_reset(void);
 #if CONFIG_DEBUG_LED_ON
 static void debug_led_task(void *arg);
@@ -59,7 +69,10 @@ static const char *TAG = "main";
 static bq27441_handle_t s_bq27441_handle;
 static rv8263_handle_t s_rv8263_handle;
 
-/** What the GUI may use: counter and settings persistence in NVS, the RTC-backed clock and the backlight. */
+/**
+ * What the GUI may use: counter, history and settings persistence in NVS, the RTC-backed clock and
+ * the backlight.
+ */
 static const gui_services_t s_gui_services = {
     .counter_store = {
         .list = app_counter_list,
@@ -69,6 +82,12 @@ static const gui_services_t s_gui_services = {
         .load = counter_store_load,
         .save = counter_store_save,
         .flush = counter_store_flush,
+    },
+    .history = {
+        .record = app_history_record,
+        .get = app_history_get,
+        .clear = app_history_clear,
+        .flush = counter_history_flush,
     },
     .clock = {
         .is_valid = clock_is_valid,
@@ -192,8 +211,9 @@ static size_t app_counter_list(gui_counter_info_t *out, size_t max)
 }
 
 /**
- * @brief Add a counter. Erases any history left behind by an earlier counter with the same id, so
- *        the new counter starts clean.
+ * @brief Add a counter. Erases any history left behind by an earlier counter with the same id
+ *        (the GUI clears it on delete, but the device may have lost power in between), so the new
+ *        counter starts clean.
  */
 static bool app_counter_add(const char *name, uint8_t *id)
 {
@@ -206,6 +226,34 @@ static bool app_counter_add(const char *name, uint8_t *id)
         *id = new_id;
     }
     return true;
+}
+
+/**
+ * @brief Record a count in the history, but only while the clock is set: without the time the
+ *        buckets would be meaningless.
+ */
+static void app_history_record(uint8_t id, int32_t delta)
+{
+    if (clock_is_valid()) {
+        counter_history_record(id, delta);
+    }
+}
+
+/**
+ * @brief Adapt counter_history_get() to the GUI's range type.
+ */
+static size_t app_history_get(uint8_t id, gui_history_range_t range, int32_t *out, size_t max,
+                              time_t *first_bucket_start)
+{
+    return counter_history_get(id, (counter_history_range_t)range, out, max, first_bucket_start);
+}
+
+/**
+ * @brief Adapt counter_history_clear() to the GUI's callback signature (it logs errors itself).
+ */
+static void app_history_clear(uint8_t id)
+{
+    (void)counter_history_clear(id);
 }
 
 /**

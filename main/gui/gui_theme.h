@@ -12,6 +12,7 @@
  ***********************************/
 
 /* Layout */
+#define GUI_SCREEN_WIDTH 428
 #define GUI_STATUS_BAR_HEIGHT 20
 #define GUI_COUNTER_PANEL_WIDTH 400
 #define GUI_COUNTER_PANEL_HEIGHT 118 /* fills the area below the status bar */
@@ -62,6 +63,15 @@
 #define GUI_HOME_TILE_HEIGHT 96
 #define GUI_HOME_TILE_GAP 12
 #define GUI_HOME_TILE_RADIUS 8
+#define GUI_HISTORY_HEADER_Y 2 /* range span and totals above the chart */
+#define GUI_HISTORY_CHART_Y 20
+#define GUI_HISTORY_CHART_WIDTH (GUI_SCREEN_WIDTH - 2 * GUI_PANEL_PADDING)
+#define GUI_HISTORY_CHART_HEIGHT 64
+#define GUI_HISTORY_LABEL_Y (GUI_HISTORY_CHART_Y + GUI_HISTORY_CHART_HEIGHT + 2) /* x-axis labels */
+#define GUI_HISTORY_LABEL_WIDTH 40
+#define GUI_HISTORY_SELECTOR_HEIGHT 18 /* range selector row at the bottom */
+#define GUI_HISTORY_RANGE_PAD_HOR 8
+#define GUI_HISTORY_RANGE_PAD_VER 1
 
 /* Colors (0xRRGGBB, use with lv_color_hex) */
 #define GUI_COLOR_CONTENT_BG 0x101827

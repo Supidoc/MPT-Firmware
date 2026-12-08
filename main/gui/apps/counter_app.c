@@ -14,6 +14,7 @@
 #include "lvgl.h"
 #include "action_dialog.h"
 #include "confirm_dialog.h"
+#include "counter_history_view.h"
 #include "gui_theme.h"
 #include "text_input_dialog.h"
 
@@ -42,8 +43,10 @@ typedef struct {
 
 /** Entries of the options menu. */
 typedef enum {
+    GUI_COUNTER_ACTION_HISTORY,
     GUI_COUNTER_ACTION_RENAME,
     GUI_COUNTER_ACTION_RESET,
+    GUI_COUNTER_ACTION_CLEAR_HISTORY,
     GUI_COUNTER_ACTION_DELETE,
     GUI_COUNTER_ACTION_ADD,
     GUI_COUNTER_ACTION_COUNT,
@@ -52,8 +55,10 @@ typedef enum {
 /** Dialog to open once the options menu is gone. */
 typedef enum {
     GUI_COUNTER_DIALOG_NONE,
+    GUI_COUNTER_DIALOG_HISTORY, /* not a dialog: the history view replaces the cards */
     GUI_COUNTER_DIALOG_RENAME,
     GUI_COUNTER_DIALOG_RESET,
+    GUI_COUNTER_DIALOG_CLEAR_HISTORY,
     GUI_COUNTER_DIALOG_DELETE,
 } gui_counter_dialog_t;
 
@@ -80,6 +85,7 @@ static void gui_counter_create(lv_obj_t *content, lv_group_t *group);
 static void gui_counter_destroy(void);
 static void gui_counter_menu(void);
 static void gui_counter_build(void);
+static void gui_counter_clear_content(void);
 static void gui_counter_init_styles(void);
 static gui_counter_slot_t *gui_counter_find_slot(uint8_t id);
 static lv_obj_t *gui_counter_create_row(lv_obj_t *parent);
@@ -101,6 +107,8 @@ static void gui_counter_dialog_async_cb(void *user_data);
 static void gui_counter_renamed_cb(const char *text, void *user_data);
 static void gui_counter_reset_confirmed_cb(void *user_data);
 static void gui_counter_delete_confirmed_cb(void *user_data);
+static void gui_counter_clear_history_confirmed_cb(void *user_data);
+static void gui_counter_history_back_cb(size_t index);
 
 /*****************************
  *     Private Variables     *
@@ -116,13 +124,16 @@ static const gui_app_t s_app = {
 };
 
 static const char *const s_action_names[GUI_COUNTER_ACTION_COUNT] = {
-    [GUI_COUNTER_ACTION_RENAME] = "Rename",
-    [GUI_COUNTER_ACTION_RESET]  = "Reset",
-    [GUI_COUNTER_ACTION_DELETE] = "Delete",
-    [GUI_COUNTER_ACTION_ADD]    = "Add counter",
+    [GUI_COUNTER_ACTION_HISTORY]       = "History",
+    [GUI_COUNTER_ACTION_RENAME]        = "Rename",
+    [GUI_COUNTER_ACTION_RESET]         = "Reset",
+    [GUI_COUNTER_ACTION_CLEAR_HISTORY] = "Clear history",
+    [GUI_COUNTER_ACTION_DELETE]        = "Delete",
+    [GUI_COUNTER_ACTION_ADD]           = "Add counter",
 };
 
 static const gui_counter_store_t *s_store = NULL;
+static const gui_history_service_t *s_history = NULL;
 static lv_obj_t *s_content = NULL; /**< The app's content area while it is shown, else NULL. */
 static lv_group_t *s_group = NULL;
 static lv_obj_t *s_frame[GUI_FRAME_COUNT]; /**< Focus frame around the selected card. */
@@ -152,9 +163,10 @@ static bool s_styles_ready = false;
  *     Public Function Implementations     *
  *******************************************/
 
-void gui_counter_init(const gui_counter_store_t *store)
+void gui_counter_init(const gui_counter_store_t *store, const gui_history_service_t *history)
 {
     s_store = store;
+    s_history = history;
 
     // Adding the observer calls it once; no slot is in the list yet, so nothing is saved
     for (size_t i = 0; i < GUI_COUNTER_MAX; i++) {
@@ -250,6 +262,7 @@ static void gui_counter_create(lv_obj_t *content, lv_group_t *group)
 
 static void gui_counter_destroy(void)
 {
+    gui_counter_history_close();
     lv_async_call_cancel(gui_counter_dialog_async_cb, NULL);
     s_pending_dialog = GUI_COUNTER_DIALOG_NONE;
     s_content = NULL;
@@ -265,21 +278,37 @@ static void gui_counter_destroy(void)
     s_row = NULL;
     lv_memzero(s_stack, sizeof(s_stack));
 
-    // Leaving the app is a good moment to write debounced values
+    // Leaving the app is a good moment to write debounced values and the history
     if (s_store != NULL && s_store->flush != NULL) {
         s_store->flush();
+    }
+    if (s_history != NULL && s_history->flush != NULL) {
+        s_history->flush();
     }
 }
 
 /**
- * @brief Start: Rename / Reset / Delete the selected counter, or add one.
+ * @brief Start: History / Rename / Reset / Clear history / Delete the selected counter, or add one.
+ *        In the history view: its own options.
  */
 static void gui_counter_menu(void)
 {
+    if (gui_counter_history_is_open()) {
+        gui_counter_history_menu();
+        return;
+    }
+
+    bool has_history = s_history != NULL && s_history->get != NULL;
     size_t count = 0;
     if (s_count > 0) {
+        if (has_history) {
+            s_menu_actions[count++] = GUI_COUNTER_ACTION_HISTORY;
+        }
         s_menu_actions[count++] = GUI_COUNTER_ACTION_RENAME;
         s_menu_actions[count++] = GUI_COUNTER_ACTION_RESET;
+        if (has_history && s_history->clear != NULL) {
+            s_menu_actions[count++] = GUI_COUNTER_ACTION_CLEAR_HISTORY;
+        }
         s_menu_actions[count++] = GUI_COUNTER_ACTION_DELETE;
     }
     if (s_count < GUI_COUNTER_MAX && s_store != NULL && s_store->add != NULL) {
@@ -303,19 +332,7 @@ static void gui_counter_menu(void)
 static void gui_counter_build(void)
 {
     gui_counter_init_styles();
-
-    lv_group_remove_all_objs(s_group);
-    lv_obj_clean(s_content);
-    for (size_t i = 0; i < GUI_COUNTER_MAX; i++) {
-        s_slots[i].card = NULL;
-    }
-    for (size_t i = 0; i < GUI_FRAME_COUNT; i++) {
-        s_frame[i] = NULL;
-    }
-    lv_anim_delete(&s_offset, gui_counter_slide_exec_cb);
-    s_offset = 0;
-    s_row = NULL;
-    lv_memzero(s_stack, sizeof(s_stack));
+    gui_counter_clear_content();
 
     lv_obj_t *page = lv_obj_create(s_content);
     lv_obj_remove_style_all(page);
@@ -344,6 +361,30 @@ static void gui_counter_build(void)
     s_first = 0;
     gui_counter_select(LV_MIN(s_selected, s_count - 1));
     gui_counter_layout();
+}
+
+/**
+ * @brief Delete everything in the content area (the cards or the history view) and forget it.
+ */
+static void gui_counter_clear_content(void)
+{
+    if (gui_counter_history_is_open()) {
+        gui_counter_history_close();
+        gui_shell_set_title(s_app.name);
+    }
+
+    lv_group_remove_all_objs(s_group);
+    lv_obj_clean(s_content);
+    for (size_t i = 0; i < GUI_COUNTER_MAX; i++) {
+        s_slots[i].card = NULL;
+    }
+    for (size_t i = 0; i < GUI_FRAME_COUNT; i++) {
+        s_frame[i] = NULL;
+    }
+    lv_anim_delete(&s_offset, gui_counter_slide_exec_cb);
+    s_offset = 0;
+    s_row = NULL;
+    lv_memzero(s_stack, sizeof(s_stack));
 }
 
 /**
@@ -613,7 +654,14 @@ static void gui_counter_step(int32_t delta)
         return;
     }
     lv_subject_t *subject = s_slots[s_selected].subject;
-    lv_subject_set_int(subject, lv_subject_get_int(subject) + delta);
+    int32_t before = lv_subject_get_int(subject);
+    lv_subject_set_int(subject, before + delta);
+
+    // Only counting by the user goes into the history (not a reset); the value stops at 0
+    int32_t change = lv_subject_get_int(subject) - before;
+    if (change != 0 && s_history != NULL && s_history->record != NULL) {
+        s_history->record(s_slots[s_selected].id, change);
+    }
 }
 
 /**
@@ -669,6 +717,12 @@ static void gui_counter_action_cb(size_t index, void *user_data)
     (void)user_data;
 
     switch (s_menu_actions[index]) {
+    case GUI_COUNTER_ACTION_HISTORY:
+        gui_counter_open_dialog(GUI_COUNTER_DIALOG_HISTORY);
+        break;
+    case GUI_COUNTER_ACTION_CLEAR_HISTORY:
+        gui_counter_open_dialog(GUI_COUNTER_DIALOG_CLEAR_HISTORY);
+        break;
     case GUI_COUNTER_ACTION_RENAME:
         gui_counter_open_dialog(GUI_COUNTER_DIALOG_RENAME);
         break;
@@ -736,6 +790,15 @@ static void gui_counter_dialog_async_cb(void *user_data)
     char text[GUI_COUNTER_TEXT_MAX];
 
     switch (dialog) {
+    case GUI_COUNTER_DIALOG_HISTORY:
+        gui_counter_clear_content();
+        gui_counter_history_show(s_content, s_group, s_history, s_list, s_count, s_selected,
+                                 gui_counter_history_back_cb);
+        break;
+    case GUI_COUNTER_DIALOG_CLEAR_HISTORY:
+        snprintf(text, sizeof(text), "Clear the history of \"%s\"?", name);
+        gui_confirm_dialog_show(text, gui_counter_clear_history_confirmed_cb, NULL);
+        break;
     case GUI_COUNTER_DIALOG_RENAME:
         gui_text_input_show("Counter name", name, GUI_COUNTER_NAME_MAX, gui_counter_renamed_cb, NULL);
         break;
@@ -773,8 +836,29 @@ static void gui_counter_delete_confirmed_cb(void *user_data)
 {
     (void)user_data;
     if (s_selected < s_count && s_store->remove != NULL) {
-        s_store->remove(s_list[s_selected].id);
+        uint8_t id = s_list[s_selected].id;
+        // The history goes with the counter, so that a counter added later with this id starts clean
+        if (s_store->remove(id) && s_history != NULL && s_history->clear != NULL) {
+            s_history->clear(id);
+        }
     }
     // The card to the right moves into the deleted one's place and stays selected
     gui_counter_reload();
+}
+
+static void gui_counter_clear_history_confirmed_cb(void *user_data)
+{
+    (void)user_data;
+    if (s_selected < s_count && s_history != NULL && s_history->clear != NULL) {
+        s_history->clear(s_list[s_selected].id);
+    }
+}
+
+/**
+ * @brief B in the history view: back to the cards, with the counter shown last selected.
+ */
+static void gui_counter_history_back_cb(size_t index)
+{
+    s_selected = index;
+    gui_counter_build();
 }
