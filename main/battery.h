@@ -41,6 +41,12 @@ typedef struct {
     bool estimated_time_to_empty_valid; /**< True if estimated_time_to_empty_minutes is valid. */
     bool estimated_time_to_full_valid; /**< True if estimated_time_to_full_minutes is valid. */
     bool is_charging; /**< True if the battery is currently charging. */
+    uint16_t temperature_dk; /**< Battery temperature in 0.1 K. Valid only if temperature_valid is true. */
+    uint8_t state_of_health_percent; /**< Capacity relative to the design capacity in percent. Valid only if state_of_health_valid is true. */
+    int16_t average_power_mw; /**< Average power in milliwatts, positive while charging. Valid only if average_power_valid is true. */
+    bool temperature_valid; /**< True if temperature_dk was read. */
+    bool state_of_health_valid; /**< True if the gauge reported a ready state of health. */
+    bool average_power_valid; /**< True if average_power_mw was read. */
 } battery_measurements_t;
 
 /****************************

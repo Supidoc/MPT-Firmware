@@ -18,6 +18,9 @@
  *     Private Macros / Defines    *
  ************************************/
 
+/** Offset between 0.1 K and 0.1 degrees Celsius. */
+#define GUI_BATTERY_ZERO_CELSIUS_DK 2732
+
 /***************************
  *     Private Typedefs     *
  ***************************/
@@ -78,6 +81,58 @@ void gui_battery_subjects_init(void)
 gui_battery_subjects_t *gui_battery_subjects(void)
 {
     return &s_subjects;
+}
+
+bool gui_battery_get_details(gui_battery_details_t *details)
+{
+    if (details == NULL) {
+        return false;
+    }
+
+#ifdef LVGL_LIVE_PREVIEW
+    *details = (gui_battery_details_t) {
+        .voltage_mv = 3987,
+        .current_ma = 412,
+        .power_mw = 1642,
+        .temperature_dc = 236,
+        .state_of_charge_percent = 75,
+        .state_of_health_percent = 97,
+        .remaining_capacity_mah = 1520,
+        .full_charge_capacity_mah = 2031,
+        .time_to_full_minutes = 74,
+        .power_valid = true,
+        .temperature_valid = true,
+        .state_of_health_valid = true,
+        .time_to_full_valid = true,
+        .is_charging = true,
+    };
+    return true;
+#else
+    battery_measurements_t m;
+    if (battery_get_measurements(&m) != ESP_OK) {
+        return false;
+    }
+
+    *details = (gui_battery_details_t) {
+        .voltage_mv = m.voltage_mv,
+        .current_ma = m.average_current_ma,
+        .power_mw = m.average_power_mw,
+        .temperature_dc = (int32_t)m.temperature_dk - GUI_BATTERY_ZERO_CELSIUS_DK,
+        .state_of_charge_percent = m.state_of_charge_percent,
+        .state_of_health_percent = m.state_of_health_percent,
+        .remaining_capacity_mah = m.remaining_capacity_mah,
+        .full_charge_capacity_mah = m.full_charge_capacity_mah,
+        .time_to_empty_minutes = m.estimated_time_to_empty_minutes,
+        .time_to_full_minutes = m.estimated_time_to_full_minutes,
+        .power_valid = m.average_power_valid,
+        .temperature_valid = m.temperature_valid,
+        .state_of_health_valid = m.state_of_health_valid,
+        .time_to_empty_valid = m.estimated_time_to_empty_valid,
+        .time_to_full_valid = m.estimated_time_to_full_valid,
+        .is_charging = m.is_charging,
+    };
+    return true;
+#endif
 }
 
 /********************************************

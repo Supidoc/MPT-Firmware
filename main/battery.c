@@ -23,6 +23,11 @@
 #define BATTERY_READ_ATTEMPTS 3
 #define BATTERY_READ_RETRY_DELAY_MS 100
 
+/** StateOfHealth(): the low byte is the percentage, the high byte the status (0 = not valid yet). */
+#define BATTERY_SOH_PERCENT_MASK 0x00FFU
+#define BATTERY_SOH_STATUS_SHIFT 8
+#define BATTERY_SOH_MAX_PERCENT  100U
+
 /***************************
  *     Private Typedefs     *
  ***************************/
@@ -32,6 +37,7 @@
  *****************************************/
 static void battery_task(void *arg);
 static esp_err_t battery_read_measurements(const bq27441_handle_t *bq27441_handle, battery_measurements_t *measurements);
+static void battery_read_details(const bq27441_handle_t *bq27441_handle, battery_measurements_t *measurements);
 static uint16_t battery_minutes_for(uint32_t capacity_mah, uint32_t current_ma);
 
 /****************************
@@ -157,7 +163,39 @@ static esp_err_t battery_read_measurements(const bq27441_handle_t *bq27441_handl
         measurements->estimated_time_to_full_valid = true;
     }
 
+    battery_read_details(bq27441_handle, measurements);
     return ESP_OK;
+}
+
+/**
+ * @brief Read the values only shown on the battery page. A failed read only marks that value
+ *        invalid; the main measurements are still published.
+ * @param bq27441_handle Handle to the BQ27441 fuel gauge.
+ * @param[in,out] measurements Gets the values and their validity flags.
+ */
+static void battery_read_details(const bq27441_handle_t *bq27441_handle, battery_measurements_t *measurements)
+{
+    esp_err_t err = bq27441_read_temperature(bq27441_handle, &measurements->temperature_dk);
+    measurements->temperature_valid = err == ESP_OK;
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to read temperature: %s", esp_err_to_name(err));
+    }
+
+    uint16_t soh = 0;
+    err = bq27441_read_state_of_health(bq27441_handle, &soh);
+    uint16_t soh_percent = soh & BATTERY_SOH_PERCENT_MASK;
+    measurements->state_of_health_valid = err == ESP_OK && (soh >> BATTERY_SOH_STATUS_SHIFT) != 0
+                                          && soh_percent <= BATTERY_SOH_MAX_PERCENT;
+    measurements->state_of_health_percent = measurements->state_of_health_valid ? (uint8_t)soh_percent : 0;
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to read state of health: %s", esp_err_to_name(err));
+    }
+
+    err = bq27441_read_average_power(bq27441_handle, &measurements->average_power_mw);
+    measurements->average_power_valid = err == ESP_OK;
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to read average power: %s", esp_err_to_name(err));
+    }
 }
 
 /**
