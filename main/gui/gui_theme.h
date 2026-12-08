@@ -26,7 +26,14 @@
 #define GUI_STATUS_BAR_GAP 8 /* between the clock and the battery */
 #define GUI_STATUS_BAR_TITLE_WIDTH 220
 #define GUI_CONTENT_HEIGHT 122 /* app area below the status bar */
-#define GUI_COUNTERS_VISIBLE 3 /* cards visible at once; more scroll horizontally */
+#define GUI_COUNTERS_VISIBLE 3 /* cards fully visible at once */
+#define GUI_COUNTER_GAP 14      /* between cards */
+#define GUI_COUNTER_PEEK 22     /* visible strip of the next hidden card at each edge */
+#define GUI_COUNTER_ROW_WIDTH (2 * GUI_COUNTER_PEEK + GUI_COUNTERS_VISIBLE * GUI_COUNTER_WIDTH + 4 * GUI_COUNTER_GAP)
+#define GUI_COUNTER_STACK_MAX 2     /* strips for further hidden cards per side */
+#define GUI_COUNTER_STACK_STEP 5    /* strip width */
+#define GUI_COUNTER_STACK_SHRINK 6  /* each strip is this much shorter at top and bottom */
+#define GUI_COUNTER_STACK_DARKEN 30 /* darkening per strip (0..255), stays visible on the background */
 #define GUI_SET_TIME_DIALOG_WIDTH 300
 #define GUI_SET_TIME_DIALOG_PAD 4
 #define GUI_TIME_FIELD_WIDTH 34

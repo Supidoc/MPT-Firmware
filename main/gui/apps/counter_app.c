@@ -1,6 +1,6 @@
 /************************************************************
  * @file    counter_app.c
- * @brief   Counter app: a horizontally scrolling row of counter cards
+ * @brief   Counter app: a carousel of counter cards
  * @author  dg
  * @date    02 Oct 2026
  ************************************************************/
@@ -66,6 +66,13 @@ typedef enum {
     GUI_FRAME_COUNT,
 } gui_frame_edge_t;
 
+/** Screen sides of the carousel. */
+typedef enum {
+    GUI_SIDE_LEFT,
+    GUI_SIDE_RIGHT,
+    GUI_SIDE_COUNT,
+} gui_side_t;
+
 /*****************************************
  *     Private Function Declarations     *
  *****************************************/
@@ -75,7 +82,9 @@ static void gui_counter_menu(void);
 static void gui_counter_build(void);
 static void gui_counter_init_styles(void);
 static gui_counter_slot_t *gui_counter_find_slot(uint8_t id);
-static lv_obj_t *gui_counter_create_row(lv_obj_t *parent, size_t count);
+static lv_obj_t *gui_counter_create_row(lv_obj_t *parent);
+static void gui_counter_create_stacks(lv_obj_t *parent);
+static void gui_counter_layout(void);
 static void gui_counter_create_card(lv_obj_t *parent, gui_counter_slot_t *slot, const char *name);
 static void gui_counter_create_frame(void);
 static void gui_counter_select(size_t index);
@@ -114,6 +123,9 @@ static const gui_counter_store_t *s_store = NULL;
 static lv_obj_t *s_content = NULL; /**< The app's content area while it is shown, else NULL. */
 static lv_group_t *s_group = NULL;
 static lv_obj_t *s_frame[GUI_FRAME_COUNT]; /**< Focus frame around the selected card. */
+static lv_obj_t *s_row = NULL;      /**< Clipping container holding the cards. */
+static lv_obj_t *s_stack[GUI_SIDE_COUNT][GUI_COUNTER_STACK_MAX]; /**< Strips for further hidden cards. */
+static size_t s_first = 0;          /**< First fully visible card. */
 static bool s_rebuilding = false;  /**< Suppresses saving while slots are reassigned. */
 static gui_counter_slot_t s_slots[GUI_COUNTER_MAX];
 static gui_counter_info_t s_list[GUI_COUNTER_MAX]; /**< Names, in slot order. */
@@ -244,6 +256,8 @@ static void gui_counter_destroy(void)
     for (size_t i = 0; i < GUI_FRAME_COUNT; i++) {
         s_frame[i] = NULL;
     }
+    s_row = NULL;
+    lv_memzero(s_stack, sizeof(s_stack));
 
     // Leaving the app is a good moment to write debounced values
     if (s_store != NULL && s_store->flush != NULL) {
@@ -292,6 +306,8 @@ static void gui_counter_build(void)
     for (size_t i = 0; i < GUI_FRAME_COUNT; i++) {
         s_frame[i] = NULL;
     }
+    s_row = NULL;
+    lv_memzero(s_stack, sizeof(s_stack));
 
     lv_obj_t *page = lv_obj_create(s_content);
     lv_obj_remove_style_all(page);
@@ -310,15 +326,16 @@ static void gui_counter_build(void)
         return;
     }
 
-    lv_obj_t *row = gui_counter_create_row(page, s_count);
+    s_row = gui_counter_create_row(page);
     for (size_t i = 0; i < s_count; i++) {
-        gui_counter_create_card(row, &s_slots[i], s_list[i].name);
+        gui_counter_create_card(s_row, &s_slots[i], s_list[i].name);
     }
+    gui_counter_create_stacks(page);
     gui_counter_create_frame();
 
-    // Lay out the cards now, so that scrolling to the selected one knows where it is
-    lv_obj_update_layout(row);
+    s_first = 0;
     gui_counter_select(LV_MIN(s_selected, s_count - 1));
+    gui_counter_layout();
 }
 
 /**
@@ -373,41 +390,87 @@ static gui_counter_slot_t *gui_counter_find_slot(uint8_t id)
 }
 
 /**
- * @brief Create the row holding the cards. Padding and gap are chosen so that
- *        GUI_COUNTERS_VISIBLE cards fill it exactly; more cards scroll horizontally.
- * @param parent Container to create the row in.
- * @param count  Number of cards that will be added.
+ * @brief Create the clipping container of the carousel. Cards are placed in it absolutely by
+ *        gui_counter_layout(); the outermost cards are cut at its edges, so only a strip of them
+ *        "peeks" into the screen as a hint that there are more.
  */
-static lv_obj_t *gui_counter_create_row(lv_obj_t *parent, size_t count)
+static lv_obj_t *gui_counter_create_row(lv_obj_t *parent)
 {
     lv_obj_t *row = lv_obj_create(parent);
-    lv_obj_set_size(row, GUI_COUNTER_PANEL_WIDTH, GUI_COUNTER_PANEL_HEIGHT);
-    lv_obj_align(row, LV_ALIGN_CENTER, 0, 0);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-
-    int32_t border = lv_obj_get_style_border_width(row, LV_PART_MAIN);
-    int32_t gap = (GUI_COUNTER_PANEL_WIDTH - 2 * border - GUI_COUNTERS_VISIBLE * GUI_COUNTER_WIDTH)
-                  / (GUI_COUNTERS_VISIBLE + 1);
-    lv_obj_set_style_pad_hor(row, gap, 0);
-    lv_obj_set_style_pad_column(row, gap, 0);
-    lv_obj_set_style_pad_ver(row, GUI_COUNTER_PANEL_PAD_VER, 0);
-    // Cards on the content background, like the launcher tiles
-    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(row, 0, 0);
-
-    // Fewer cards than fit are centered; START keeps overflowing cards to the right, ready to scroll
-    lv_flex_align_t main_align = count < GUI_COUNTERS_VISIBLE ? LV_FLEX_ALIGN_CENTER : LV_FLEX_ALIGN_START;
-    lv_obj_set_flex_align(row, main_align, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-    // Scrolled only by gui_counter_select(), without animation
-    lv_obj_set_scrollable(row, count > GUI_COUNTERS_VISIBLE);
-    lv_obj_set_scroll_dir(row, LV_DIR_HOR);
-    lv_obj_set_scrollbar_mode(row, LV_SCROLLBAR_MODE_OFF);
-    // Even a hidden scrollbar fades with a transition on the SCROLLED state, redrawing the whole
-    // row twice more after each scroll; without its styles a scroll is a single redraw
-    lv_obj_remove_style(row, NULL, LV_PART_SCROLLBAR | LV_STATE_ANY);
-
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, GUI_COUNTER_ROW_WIDTH, GUI_COUNTER_HEIGHT);
+    lv_obj_center(row);
+    lv_obj_set_scrollable(row, false);
     return row;
+}
+
+/**
+ * @brief Create the stack strips outside both edges of the row: thinner, darker card edges
+ *        standing for further hidden cards behind the peeking one.
+ */
+static void gui_counter_create_stacks(lv_obj_t *parent)
+{
+    for (size_t side = 0; side < GUI_SIDE_COUNT; side++) {
+        for (size_t depth = 0; depth < GUI_COUNTER_STACK_MAX; depth++) {
+            lv_obj_t *strip = lv_obj_create(parent);
+            lv_obj_remove_style_all(strip);
+            lv_obj_add_style(strip, &s_card_style, 0);
+            int32_t shrink = (int32_t)(depth + 1) * GUI_COUNTER_STACK_SHRINK;
+            lv_obj_set_size(strip, GUI_COUNTER_STACK_STEP, GUI_COUNTER_HEIGHT - 2 * shrink);
+            lv_obj_set_style_bg_color(strip, lv_color_darken(lv_color_hex(GUI_COLOR_CARD_BG),
+                                                             (lv_opa_t)((depth + 1) * GUI_COUNTER_STACK_DARKEN)), 0);
+            lv_obj_set_scrollable(strip, false);
+
+            // Each deeper strip sits one step further out from the row edge. Placed relative to
+            // the page center: the row is centered in it, but not laid out yet
+            int32_t x = GUI_COUNTER_ROW_WIDTH / 2 + (int32_t)depth * GUI_COUNTER_STACK_STEP + GUI_COUNTER_STACK_STEP / 2;
+            lv_obj_align(strip, LV_ALIGN_CENTER, side == GUI_SIDE_LEFT ? -x : x, 0);
+            lv_obj_set_hidden(strip, true);
+            s_stack[side][depth] = strip;
+        }
+    }
+}
+
+/**
+ * @brief Place the cards for the current window (s_first): GUI_COUNTERS_VISIBLE full cards, the
+ *        neighbours peeking in at the edges and stack strips for any further hidden cards.
+ *        With few cards they are simply centered. Only called when the window changes, since it
+ *        redraws the whole row.
+ */
+static void gui_counter_layout(void)
+{
+    if (s_row == NULL) {
+        return;
+    }
+
+    const int32_t pitch = GUI_COUNTER_WIDTH + GUI_COUNTER_GAP;
+    int32_t x0;
+    if (s_count <= GUI_COUNTERS_VISIBLE) {
+        int32_t total = (int32_t)s_count * pitch - GUI_COUNTER_GAP;
+        x0 = (GUI_COUNTER_ROW_WIDTH - total) / 2;
+        s_first = 0;
+    } else {
+        x0 = GUI_COUNTER_PEEK + GUI_COUNTER_GAP;
+    }
+
+    for (size_t i = 0; i < s_count; i++) {
+        lv_obj_t *card = s_slots[i].card;
+        int32_t pos = (int32_t)i - (int32_t)s_first;
+        // Cards beyond the peeking neighbours are hidden instead of drawn outside the row
+        bool shown = pos >= -1 && pos <= GUI_COUNTERS_VISIBLE;
+        lv_obj_set_hidden(card, !shown);
+        if (shown) {
+            lv_obj_set_pos(card, x0 + pos * pitch, 0);
+        }
+    }
+
+    size_t hidden_left = s_first;
+    size_t hidden_right = s_count > s_first + GUI_COUNTERS_VISIBLE ? s_count - s_first - GUI_COUNTERS_VISIBLE : 0;
+    for (size_t depth = 0; depth < GUI_COUNTER_STACK_MAX; depth++) {
+        // The first hidden card per side is the peeking one; strips stand for the ones behind it
+        lv_obj_set_hidden(s_stack[GUI_SIDE_LEFT][depth], hidden_left < depth + 2);
+        lv_obj_set_hidden(s_stack[GUI_SIDE_RIGHT][depth], hidden_right < depth + 2);
+    }
 }
 
 /**
@@ -459,8 +522,9 @@ static void gui_counter_create_frame(void)
 }
 
 /**
- * @brief Select a card: move the focus frame into it and scroll it fully into view (no animation:
- *        every animation frame would redraw the whole row on the slow SPI display).
+ * @brief Select a card: move the focus frame into it and, if it is outside the window of fully
+ *        visible cards, shift the window (no animation: every frame would redraw the whole row on
+ *        the slow SPI display).
  */
 static void gui_counter_select(size_t index)
 {
@@ -472,10 +536,23 @@ static void gui_counter_select(size_t index)
     lv_obj_t *card = s_slots[index].card;
     for (size_t i = 0; i < GUI_FRAME_COUNT; i++) {
         if (s_frame[i] != NULL && lv_obj_get_parent(s_frame[i]) != card) {
+            // Invalidate while still in the old card: lv_obj_set_parent() invalidates only after
+            // reparenting, clipped to the new card, which would leave the old frame on screen
+            lv_obj_invalidate(s_frame[i]);
             lv_obj_set_parent(s_frame[i], card);
         }
     }
-    lv_obj_scroll_to_view(card, LV_ANIM_OFF);
+
+    size_t first = s_first;
+    if (index < first) {
+        first = index;
+    } else if (index >= first + GUI_COUNTERS_VISIBLE) {
+        first = index + 1 - GUI_COUNTERS_VISIBLE;
+    }
+    if (first != s_first) {
+        s_first = first;
+        gui_counter_layout();
+    }
 }
 
 /**
