@@ -26,8 +26,8 @@ extern "C" {
  ***************************/
 
 /**
- * @brief Called once from the LVGL task after LVGL and the display are initialized,
- *        before the backlight is turned on. Build the UI here.
+ * @brief Called once from the LVGL task after LVGL and the display are initialized.
+ *        Build the UI and turn the backlight on here (the display driver leaves it alone).
  * @param display The LVGL display.
  */
 typedef void (*lcd_ready_cb_t)(lv_display_t *display);

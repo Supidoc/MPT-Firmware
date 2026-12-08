@@ -51,6 +51,15 @@ static void input_keypad_read_cb(lv_indev_t *indev, lv_indev_data_t *data);
  *     Private Variables     *
  *****************************/
 
+/** Filter asked on each new key press; see input_create_keypad_indev(). */
+static bool (*s_wake_filter)(void) = NULL;
+
+/** True while any button was pressed at the previous read. */
+static bool s_was_pressed = false;
+
+/** True while the press that woke the screen is held; it is hidden from LVGL until released. */
+static bool s_swallowing = false;
+
 /** Key map, in priority order when several buttons are pressed at once. */
 static const input_button_t s_buttons[] = {
     { CONFIG_INPUT_BUTTON_UP_GPIO,     LV_KEY_UP },
@@ -99,8 +108,10 @@ uint32_t input_get_pressed_key(void)
     return 0;
 }
 
-lv_indev_t *input_create_keypad_indev(lv_group_t *group)
+lv_indev_t *input_create_keypad_indev(lv_group_t *group, bool (*wake_filter)(void))
 {
+    s_wake_filter = wake_filter;
+
     lv_indev_t *indev = lv_indev_create();
     if (indev == NULL) {
         return NULL;
@@ -120,16 +131,31 @@ lv_indev_t *input_create_keypad_indev(lv_group_t *group)
  ********************************************/
 
 /**
- * @brief LVGL read callback for the keypad input device.
+ * @brief LVGL read callback for the keypad input device. A new press the wake filter claims is
+ *        reported as released, and so is everything until all buttons are let go.
  */
 static void input_keypad_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
 {
     (void)indev;
 
     uint32_t key = input_get_pressed_key();
-    data->key = key;
-    data->state = key != 0 ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    bool pressed = key != 0;
+
+    if (pressed && !s_was_pressed && s_wake_filter != NULL && s_wake_filter()) {
+        s_swallowing = true;
+    } else if (!pressed) {
+        s_swallowing = false;
+    }
+    s_was_pressed = pressed;
+
     data->continue_reading = false;
+    if (s_swallowing) {
+        data->state = LV_INDEV_STATE_RELEASED; // data->key keeps the last reported key
+        return;
+    }
+
+    data->key = key;
+    data->state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
 #endif

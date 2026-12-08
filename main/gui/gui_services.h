@@ -43,11 +43,30 @@ typedef struct {
 } gui_clock_service_t;
 
 /**
+ * @brief Display hardware callbacks. Called from the LVGL task.
+ */
+typedef struct {
+    void (*set_backlight)(uint8_t percent, uint32_t fade_ms); /**< 0 = off; must not block for the fade. */
+    uint8_t dim_percent;                                      /**< Brightness while idle-dimmed; 0 = GUI default. */
+} gui_display_service_t;
+
+/**
+ * @brief Persistent integer settings by key. Called from the LVGL task.
+ *        Without them (NULL), the GUI keeps settings in memory only.
+ */
+typedef struct {
+    int32_t (*get)(const char *key, int32_t def); /**< Return def if the key is not stored. */
+    void (*set)(const char *key, int32_t value);  /**< Store immediately. */
+} gui_settings_service_t;
+
+/**
  * @brief Everything the GUI needs from the rest of the firmware. Any callback may be NULL.
  */
 typedef struct {
     gui_counter_store_t counter_store;
     gui_clock_service_t clock;
+    gui_display_service_t display;
+    gui_settings_service_t settings;
 } gui_services_t;
 
 #ifdef __cplusplus

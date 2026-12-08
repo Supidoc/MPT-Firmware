@@ -352,8 +352,6 @@ static void lcd_task(void *arg)
         s_on_ready(s_display_handle);
     }
 
-    gpio_set_level(CONFIG_LCD_BACKLIGHT_GPIO, 1); // Turn on backlight after initialization
-
     while (true) {
         uint32_t time_until_next = lv_timer_handler();
 
@@ -434,17 +432,14 @@ static esp_err_t lcd_hardware_init(void)
 
     gpio_config_t output_gpio_cfg = {
         .pin_bit_mask = (1ULL << CONFIG_LCD_RST_GPIO)
-        | (1ULL << CONFIG_LCD_DCX_GPIO)
-        | (1ULL << CONFIG_LCD_BACKLIGHT_GPIO),
+        | (1ULL << CONFIG_LCD_DCX_GPIO),
         .mode         = GPIO_MODE_OUTPUT,
         .pull_up_en   = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type    = GPIO_INTR_DISABLE,
     };
 
-    ESP_RETURN_ON_ERROR(gpio_config(&output_gpio_cfg), TAG, "Failed to configure LCD RST/DCX/BACKLIGHT");
-
-    gpio_set_level(CONFIG_LCD_BACKLIGHT_GPIO, 0); // Turn off backlight for initialization
+    ESP_RETURN_ON_ERROR(gpio_config(&output_gpio_cfg), TAG, "Failed to configure LCD RST/DCX");
 
     gpio_set_level(CONFIG_LCD_RST_GPIO, 1);
     vTaskDelay(pdMS_TO_TICKS(LCD_RESET_PULSE_MS));

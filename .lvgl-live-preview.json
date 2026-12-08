@@ -6,7 +6,8 @@
         "./main/gui/modal.c",
         "./main/gui/confirm_dialog.c",
         "./main/gui/clock_widget.c",
-        "./main/gui/set_time_dialog.c"
+        "./main/gui/set_time_dialog.c",
+        "./main/gui/idle.c"
     ],
     "includePaths": [
         "./main/gui"

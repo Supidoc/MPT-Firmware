@@ -10,6 +10,7 @@
 /********************
  *     Includes    *
  ********************/
+#include <stdbool.h>
 #include <stdint.h>
 #include "esp_err.h"
 #include "lvgl.h"
@@ -49,10 +50,13 @@ uint32_t input_get_pressed_key(void);
 
 /**
  * @brief Create an LVGL keypad input device that reads the buttons. Must be called from the LVGL task.
- * @param group Group whose focused widget receives the key events; may be NULL.
+ *        Only one keypad input device is supported.
+ * @param group       Group whose focused widget receives the key events; may be NULL.
+ * @param wake_filter Asked on every new key press (from the LVGL task); if it returns true, that press
+ *                    is swallowed: it is reported as released until all buttons are let go. May be NULL.
  * @return The created input device, or NULL on failure.
  */
-lv_indev_t *input_create_keypad_indev(lv_group_t *group);
+lv_indev_t *input_create_keypad_indev(lv_group_t *group, bool (*wake_filter)(void));
 
 #ifdef __cplusplus
 }

@@ -14,6 +14,7 @@
 #include "clock_widget.h"
 #include "confirm_dialog.h"
 #include "gui_theme.h"
+#include "idle.h"
 #include "status_bar.h"
 
 /************************************
@@ -108,6 +109,9 @@ void gui_init(const gui_services_t *services)
     if (s_clock != NULL && s_clock->is_valid != NULL && !s_clock->is_valid()) {
         lv_async_call(gui_ask_for_time_cb, NULL);
     }
+
+    // Last: renders the finished screen once, then turns the backlight on
+    gui_idle_init(services != NULL ? &services->display : NULL, services != NULL ? &services->settings : NULL);
 }
 
 lv_group_t *gui_get_input_group(void)

@@ -13,6 +13,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "driver/gpio.h"
+#include "backlight.h"
 #include "battery.h"
 #include "bq27441.h"
 #include "clock.h"
@@ -20,8 +21,10 @@
 #include "display.h"
 #include "gui.h"
 #include "i2c.h"
+#include "idle.h"
 #include "input.h"
 #include "rv8263.h"
+#include "settings_store.h"
 #include "spi2.h"
 
 /************************************
@@ -34,6 +37,8 @@
  *****************************************/
 static void app_ui_init(lv_display_t *display);
 static bool app_clock_set_local(const struct tm *local);
+static void app_set_backlight(uint8_t percent, uint32_t fade_ms);
+static void app_settings_set(const char *key, int32_t value);
 #if CONFIG_DEBUG_LED_ON
 static void debug_led_task(void *arg);
 #endif
@@ -45,7 +50,7 @@ static const char *TAG = "main";
 static bq27441_handle_t s_bq27441_handle;
 static rv8263_handle_t s_rv8263_handle;
 
-/** What the GUI may use: counter persistence in NVS and the RTC-backed clock. */
+/** What the GUI may use: counter and settings persistence in NVS, the RTC-backed clock and the backlight. */
 static const gui_services_t s_gui_services = {
     .counter_store = {
         .load = counter_store_load,
@@ -56,6 +61,14 @@ static const gui_services_t s_gui_services = {
         .is_valid = clock_is_valid,
         .set_local = app_clock_set_local,
     },
+    .display = {
+        .set_backlight = app_set_backlight,
+        .dim_percent = CONFIG_BACKLIGHT_DIM_PERCENT,
+    },
+    .settings = {
+        .get = settings_store_get_int,
+        .set = app_settings_set,
+    },
 };
 
 /*******************************************
@@ -64,7 +77,10 @@ static const gui_services_t s_gui_services = {
 
 void app_main(void)
 {
-    ESP_ERROR_CHECK(counter_store_init());
+    // Drive the backlight low first: it stays off until the GUI has drawn its first frame
+    ESP_ERROR_CHECK(backlight_init());
+    ESP_ERROR_CHECK(counter_store_init()); // also initializes (and if needed erases) the NVS partition
+    ESP_ERROR_CHECK(settings_store_init());
     ESP_ERROR_CHECK(spi2_init());
     ESP_ERROR_CHECK(input_init());
 
@@ -101,13 +117,33 @@ void app_main(void)
 
 /**
  * @brief Build the UI and attach the keypad. Runs in the LVGL task once the display is ready.
+ *        gui_init() draws the first frame and then turns the backlight on at the saved brightness.
  */
 static void app_ui_init(lv_display_t *display)
 {
     (void)display;
 
     gui_init(&s_gui_services);
-    input_create_keypad_indev(gui_get_input_group());
+    input_create_keypad_indev(gui_get_input_group(), gui_idle_filter_key);
+}
+
+/**
+ * @brief Adapt backlight_set_percent() to the GUI's ESP-free callback signature.
+ */
+static void app_set_backlight(uint8_t percent, uint32_t fade_ms)
+{
+    esp_err_t err = backlight_set_percent(percent, fade_ms);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to set backlight: %s", esp_err_to_name(err));
+    }
+}
+
+/**
+ * @brief Adapt settings_store_set_int() to the GUI's ESP-free callback signature (it logs errors itself).
+ */
+static void app_settings_set(const char *key, int32_t value)
+{
+    (void)settings_store_set_int(key, value);
 }
 
 /**

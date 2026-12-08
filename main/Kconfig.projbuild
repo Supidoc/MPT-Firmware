@@ -127,6 +127,21 @@ menu "MPT Configuration"
         range -1 48
         help
           GPIO number for LCD backlight signal.
+
+    config LCD_BACKLIGHT_PWM_FREQ_HZ
+        int "LCD Backlight PWM Frequency (Hz)"
+        default 5000
+        range 200 10000
+        help
+          PWM frequency on the backlight GPIO (DIM pin of the MIC2841A LED driver, which accepts 200 Hz to 10 kHz).
+
+    config BACKLIGHT_DIM_PERCENT
+        int "Backlight Dim Level (%)"
+        default 10
+        range 1 100
+        help
+          Backlight brightness while the screen is dimmed after inactivity.
+          Never brighter than the brightness set on the device.
     
     config LCD_DOUBLE_BUFFERING
         bool "LCD Double Buffering"
