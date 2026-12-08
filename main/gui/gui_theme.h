@@ -29,6 +29,7 @@
 #define GUI_COUNTERS_VISIBLE 3 /* cards fully visible at once */
 #define GUI_COUNTER_GAP 14      /* between cards */
 #define GUI_COUNTER_PEEK 22     /* visible strip of the next hidden card at each edge */
+#define GUI_COUNTER_SLIDE_MS 150 /* slide animation when the visible cards change */
 #define GUI_COUNTER_ROW_WIDTH (2 * GUI_COUNTER_PEEK + GUI_COUNTERS_VISIBLE * GUI_COUNTER_WIDTH + 4 * GUI_COUNTER_GAP)
 #define GUI_COUNTER_STACK_MAX 2     /* strips for further hidden cards per side */
 #define GUI_COUNTER_STACK_STEP 5    /* strip width */

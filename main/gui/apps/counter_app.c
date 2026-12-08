@@ -85,6 +85,9 @@ static gui_counter_slot_t *gui_counter_find_slot(uint8_t id);
 static lv_obj_t *gui_counter_create_row(lv_obj_t *parent);
 static void gui_counter_create_stacks(lv_obj_t *parent);
 static void gui_counter_layout(void);
+static void gui_counter_place_cards(int32_t extra);
+static void gui_counter_slide_exec_cb(void *var, int32_t value);
+static void gui_counter_slide_completed_cb(lv_anim_t *anim);
 static void gui_counter_create_card(lv_obj_t *parent, gui_counter_slot_t *slot, const char *name);
 static void gui_counter_create_frame(void);
 static void gui_counter_select(size_t index);
@@ -126,6 +129,7 @@ static lv_obj_t *s_frame[GUI_FRAME_COUNT]; /**< Focus frame around the selected 
 static lv_obj_t *s_row = NULL;      /**< Clipping container holding the cards. */
 static lv_obj_t *s_stack[GUI_SIDE_COUNT][GUI_COUNTER_STACK_MAX]; /**< Strips for further hidden cards. */
 static size_t s_first = 0;          /**< First fully visible card. */
+static int32_t s_offset = 0;        /**< Horizontal offset of all cards while sliding, else 0. */
 static bool s_rebuilding = false;  /**< Suppresses saving while slots are reassigned. */
 static gui_counter_slot_t s_slots[GUI_COUNTER_MAX];
 static gui_counter_info_t s_list[GUI_COUNTER_MAX]; /**< Names, in slot order. */
@@ -256,6 +260,8 @@ static void gui_counter_destroy(void)
     for (size_t i = 0; i < GUI_FRAME_COUNT; i++) {
         s_frame[i] = NULL;
     }
+    lv_anim_delete(&s_offset, gui_counter_slide_exec_cb);
+    s_offset = 0;
     s_row = NULL;
     lv_memzero(s_stack, sizeof(s_stack));
 
@@ -306,6 +312,8 @@ static void gui_counter_build(void)
     for (size_t i = 0; i < GUI_FRAME_COUNT; i++) {
         s_frame[i] = NULL;
     }
+    lv_anim_delete(&s_offset, gui_counter_slide_exec_cb);
+    s_offset = 0;
     s_row = NULL;
     lv_memzero(s_stack, sizeof(s_stack));
 
@@ -443,26 +451,7 @@ static void gui_counter_layout(void)
         return;
     }
 
-    const int32_t pitch = GUI_COUNTER_WIDTH + GUI_COUNTER_GAP;
-    int32_t x0;
-    if (s_count <= GUI_COUNTERS_VISIBLE) {
-        int32_t total = (int32_t)s_count * pitch - GUI_COUNTER_GAP;
-        x0 = (GUI_COUNTER_ROW_WIDTH - total) / 2;
-        s_first = 0;
-    } else {
-        x0 = GUI_COUNTER_PEEK + GUI_COUNTER_GAP;
-    }
-
-    for (size_t i = 0; i < s_count; i++) {
-        lv_obj_t *card = s_slots[i].card;
-        int32_t pos = (int32_t)i - (int32_t)s_first;
-        // Cards beyond the peeking neighbours are hidden instead of drawn outside the row
-        bool shown = pos >= -1 && pos <= GUI_COUNTERS_VISIBLE;
-        lv_obj_set_hidden(card, !shown);
-        if (shown) {
-            lv_obj_set_pos(card, x0 + pos * pitch, 0);
-        }
-    }
+    gui_counter_place_cards(0);
 
     size_t hidden_left = s_first;
     size_t hidden_right = s_count > s_first + GUI_COUNTERS_VISIBLE ? s_count - s_first - GUI_COUNTERS_VISIBLE : 0;
@@ -522,6 +511,50 @@ static void gui_counter_create_frame(void)
 }
 
 /**
+ * @brief Position the cards for the window s_first, shifted by s_offset.
+ * @param extra Additional cards to show beyond each peeking neighbour (cards sliding in or out).
+ */
+static void gui_counter_place_cards(int32_t extra)
+{
+    const int32_t pitch = GUI_COUNTER_WIDTH + GUI_COUNTER_GAP;
+    int32_t x0;
+    if (s_count <= GUI_COUNTERS_VISIBLE) {
+        int32_t total = (int32_t)s_count * pitch - GUI_COUNTER_GAP;
+        x0 = (GUI_COUNTER_ROW_WIDTH - total) / 2;
+        s_first = 0;
+    } else {
+        x0 = GUI_COUNTER_PEEK + GUI_COUNTER_GAP;
+    }
+
+    for (size_t i = 0; i < s_count; i++) {
+        lv_obj_t *card = s_slots[i].card;
+        int32_t pos = (int32_t)i - (int32_t)s_first;
+        // Cards beyond the peeking neighbours are hidden instead of drawn outside the row
+        bool shown = pos >= -1 - extra && pos <= GUI_COUNTERS_VISIBLE + extra;
+        lv_obj_set_hidden(card, !shown);
+        if (shown) {
+            lv_obj_set_pos(card, x0 + pos * pitch + s_offset, 0);
+        }
+    }
+}
+
+static void gui_counter_slide_exec_cb(void *var, int32_t value)
+{
+    (void)var;
+    s_offset = value;
+    // Show the cards that are sliding in or out on both sides
+    int32_t pitch = GUI_COUNTER_WIDTH + GUI_COUNTER_GAP;
+    gui_counter_place_cards(LV_ABS(value) / pitch + 1);
+}
+
+static void gui_counter_slide_completed_cb(lv_anim_t *anim)
+{
+    (void)anim;
+    s_offset = 0;
+    gui_counter_layout();
+}
+
+/**
  * @brief Select a card: move the focus frame into it and, if it is outside the window of fully
  *        visible cards, shift the window (no animation: every frame would redraw the whole row on
  *        the slow SPI display).
@@ -550,8 +583,24 @@ static void gui_counter_select(size_t index)
         first = index + 1 - GUI_COUNTERS_VISIBLE;
     }
     if (first != s_first) {
+        // Slide the cards from where they are now (also mid-slide) to their new place. Short, so
+        // that the few frames the SPI display manages per slide still look smooth.
+        int32_t pitch = GUI_COUNTER_WIDTH + GUI_COUNTER_GAP;
+        int32_t start = s_offset + ((int32_t)first - (int32_t)s_first) * pitch;
+        lv_anim_delete(&s_offset, gui_counter_slide_exec_cb);
         s_first = first;
         gui_counter_layout();
+
+        lv_anim_t anim;
+        lv_anim_init(&anim);
+        lv_anim_set_var(&anim, &s_offset);
+        lv_anim_set_exec_cb(&anim, gui_counter_slide_exec_cb);
+        lv_anim_set_values(&anim, start, 0);
+        lv_anim_set_duration(&anim, GUI_COUNTER_SLIDE_MS);
+        lv_anim_set_path_cb(&anim, lv_anim_path_ease_out);
+        lv_anim_set_completed_cb(&anim, gui_counter_slide_completed_cb);
+        gui_counter_slide_exec_cb(&s_offset, start);
+        lv_anim_start(&anim);
     }
 }
 
