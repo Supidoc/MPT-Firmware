@@ -19,6 +19,7 @@
 #include "battery.h"
 #include "bq27441.h"
 #include "clock.h"
+#include "counter_history.h"
 #include "counter_store.h"
 #include "display.h"
 #include "gui.h"
@@ -45,6 +46,7 @@ static bool app_clock_set_local(const struct tm *local);
 static void app_set_backlight(uint8_t percent, uint32_t fade_ms);
 static void app_settings_set(const char *key, int32_t value);
 static size_t app_counter_list(gui_counter_info_t *out, size_t max);
+static bool app_counter_add(const char *name, uint8_t *id);
 static void app_factory_reset(void);
 #if CONFIG_DEBUG_LED_ON
 static void debug_led_task(void *arg);
@@ -61,7 +63,7 @@ static rv8263_handle_t s_rv8263_handle;
 static const gui_services_t s_gui_services = {
     .counter_store = {
         .list = app_counter_list,
-        .add = counter_store_add,
+        .add = app_counter_add,
         .rename = counter_store_rename,
         .remove = counter_store_delete,
         .load = counter_store_load,
@@ -95,6 +97,11 @@ void app_main(void)
     ESP_ERROR_CHECK(backlight_init());
     ESP_ERROR_CHECK(counter_store_init()); // also initializes (and if needed erases) the NVS partition
     ESP_ERROR_CHECK(settings_store_init());
+    // Not fatal: without its partition (e.g. an old partition table) the history is kept in RAM only
+    esp_err_t err = counter_history_init();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Counter history not saved (%s)", esp_err_to_name(err));
+    }
     ESP_ERROR_CHECK(spi2_init());
     ESP_ERROR_CHECK(input_init());
 
@@ -112,7 +119,7 @@ void app_main(void)
     ESP_ERROR_CHECK(battery_init(&s_bq27441_handle));
 
     // Not fatal: without the RTC the device still works, the clock just isn't kept across power cycles
-    esp_err_t err = rv8263_init(i2c_bus, CONFIG_RV8263_I2C_ADDRESS, &s_rv8263_handle);
+    err = rv8263_init(i2c_bus, CONFIG_RV8263_I2C_ADDRESS, &s_rv8263_handle);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "RTC not available (%s)", esp_err_to_name(err));
     }
@@ -185,8 +192,25 @@ static size_t app_counter_list(gui_counter_info_t *out, size_t max)
 }
 
 /**
- * @brief Erase counters and settings, forget the time and restart: the device then boots like the
- *        first time (intro, set-time prompt, counter app with the default counters).
+ * @brief Add a counter. Erases any history left behind by an earlier counter with the same id, so
+ *        the new counter starts clean.
+ */
+static bool app_counter_add(const char *name, uint8_t *id)
+{
+    uint8_t new_id;
+    if (!counter_store_add(name, &new_id)) {
+        return false;
+    }
+    (void)counter_history_clear(new_id);
+    if (id != NULL) {
+        *id = new_id;
+    }
+    return true;
+}
+
+/**
+ * @brief Erase counters, their history and settings, forget the time and restart: the device then
+ *        boots like the first time (intro, set-time prompt, counter app with the default counters).
  *        Runs in the LVGL task; does not return.
  */
 static void app_factory_reset(void)
@@ -195,6 +219,10 @@ static void app_factory_reset(void)
     esp_err_t err = counter_store_erase_all();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Erasing the counters failed: %s", esp_err_to_name(err));
+    }
+    err = counter_history_erase_all();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Erasing the counter history failed: %s", esp_err_to_name(err));
     }
     err = settings_store_erase_all();
     if (err != ESP_OK) {

@@ -1,0 +1,7 @@
+# Name,   Type, SubType, Offset,   Size,     Flags
+# nvs, phy_init and factory keep the offsets of the default single-app table, so that the stored
+# counters and settings survive the switch to this table
+nvs,      data, nvs,     0x9000,   0x6000,
+phy_init, data, phy,     0xF000,   0x1000,
+factory,  app,  factory, 0x10000,  0x100000,
+history,  data, nvs,     0x110000, 0x20000,

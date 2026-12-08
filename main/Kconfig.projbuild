@@ -267,6 +267,18 @@ menu "MPT Configuration"
           the ESP32's own clock.
   endmenu
 
+  menu "Counter History"
+    config COUNTER_HISTORY_SAVE_MIN
+        int "History save period (minutes)"
+        default 10
+        range 1 60
+        help
+          How often the counter history (kept in RAM) is written to the "history"
+          NVS partition, for the counters whose history changed. It is also saved
+          when leaving the counter app and when the screen turns off. A sudden
+          power loss loses at most this period. Shorter periods wear the flash faster.
+  endmenu
+
   menu "Input Configuration"
 
     # Game Boy-like layout: D-pad with center press on the left, Select and Start in the middle,
