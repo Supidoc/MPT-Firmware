@@ -1,6 +1,6 @@
 /************************************************************
  * @file    settings_app.h
- * @brief   Settings app: date and time, display, battery details and the counter list
+ * @brief   Settings app: date and time, display and battery details
  * @author  dg
  * @date    08 Dec 2026
  ************************************************************/

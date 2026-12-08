@@ -11,6 +11,7 @@
  *     Includes    *
  ********************/
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "gui_services.h"
 #include "shell.h"
@@ -31,7 +32,9 @@ extern "C" {
 void gui_counter_init(const gui_counter_store_t *store);
 
 /**
- * @brief The counter app (GUI_APP_COUNTER).
+ * @brief The counter app (GUI_APP_COUNTER). Keys: Left/Right select a card (it is scrolled into
+ *        view), Up or A counts the selected counter up, Down counts it down (holding Up/Down
+ *        repeats), Start opens the options (Rename, Reset, Delete, Add counter), B goes home.
  */
 const gui_app_t *gui_counter_app(void);
 
@@ -60,6 +63,11 @@ bool gui_counter_get_value(uint8_t id, int32_t *value);
  * @return false if the counter is not in the list (see gui_counter_get_value()).
  */
 bool gui_counter_set_value(uint8_t id, int32_t value);
+
+/**
+ * @brief Index of the selected card (kept while the app is closed).
+ */
+size_t gui_counter_get_selected(void);
 
 #ifdef __cplusplus
 }

@@ -42,8 +42,9 @@ typedef void (*gui_action_cb_t)(size_t index, void *user_data);
 
 /**
  * @brief Show a modal dialog with a title and one button per action followed by "Cancel".
- *        The first action is focused. Left/Right/Up/Down move between the buttons; Esc, "Cancel"
- *        and gui_modal_cancel_open() close it without calling on_action. Must be called from the LVGL task.
+ *        The first action is focused. The D-pad moves between the buttons, A chooses the focused
+ *        one; B, "Cancel" and gui_modal_cancel_open() close it without calling on_action.
+ *        Must be called from the LVGL task.
  * @param title     Text above the buttons; copied by the dialog.
  * @param actions   Button labels; must stay valid while the dialog is open.
  * @param count     Number of actions, 1..GUI_ACTION_DIALOG_MAX_ACTIONS.

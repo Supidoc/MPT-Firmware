@@ -37,10 +37,8 @@ typedef struct {
 /*****************************************
  *     Private Function Declarations     *
  *****************************************/
-static lv_obj_t *gui_action_add_button(const char *text, uintptr_t index);
 static void gui_action_close(uintptr_t index);
-static void gui_action_clicked_cb(lv_event_t *e);
-static void gui_action_key_cb(lv_event_t *e);
+static void gui_action_chosen_cb(void *user_data);
 static void gui_action_cancel_cb(void *user_data);
 
 /*****************************
@@ -78,12 +76,12 @@ bool gui_action_dialog_show(const char *title, const char *const *actions, size_
 
     lv_obj_t *first = NULL;
     for (size_t i = 0; i < count; i++) {
-        lv_obj_t *btn = gui_action_add_button(actions[i], i);
+        lv_obj_t *btn = gui_modal_add_button(modal, actions[i], gui_action_chosen_cb, (void *)(uintptr_t)i);
         if (first == NULL) {
             first = btn;
         }
     }
-    gui_action_add_button("Cancel", GUI_ACTION_CANCEL);
+    gui_modal_add_button(modal, "Cancel", gui_action_cancel_cb, NULL);
 
     // Tighter than the theme's padding: a smaller box is faster to draw and to uncover again
     lv_obj_set_style_pad_ver(lv_msgbox_get_content(box), GUI_DIALOG_PAD, 0);
@@ -96,19 +94,6 @@ bool gui_action_dialog_show(const char *title, const char *const *actions, size_
 /********************************************
  *     Private Function Implementations     *
  ********************************************/
-
-/**
- * @brief Create a footer button that is part of the dialog's focus group.
- */
-static lv_obj_t *gui_action_add_button(const char *text, uintptr_t index)
-{
-    lv_obj_t *btn = lv_msgbox_add_footer_button(gui_modal_get_box(s_dialog.modal), text);
-    lv_obj_set_style_border_color(btn, lv_color_hex(GUI_COLOR_FOCUS), LV_STATE_FOCUSED);
-    lv_obj_add_event_cb(btn, gui_action_clicked_cb, LV_EVENT_CLICKED, (void *)index);
-    lv_obj_add_event_cb(btn, gui_action_key_cb, LV_EVENT_KEY, NULL);
-    lv_group_add_obj(gui_modal_get_group(s_dialog.modal), btn);
-    return btn;
-}
 
 /**
  * @brief Close the dialog and, unless cancelled, report the chosen action.
@@ -128,37 +113,13 @@ static void gui_action_close(uintptr_t index)
     }
 }
 
-static void gui_action_clicked_cb(lv_event_t *e)
+static void gui_action_chosen_cb(void *user_data)
 {
-    gui_action_close((uintptr_t)lv_event_get_user_data(e));
+    gui_action_close((uintptr_t)user_data);
 }
 
 /**
- * @brief Esc cancels; arrow keys move between the buttons.
- */
-static void gui_action_key_cb(lv_event_t *e)
-{
-    lv_group_t *group = lv_obj_get_group(lv_event_get_target_obj(e));
-
-    switch (lv_event_get_key(e)) {
-    case LV_KEY_ESC:
-        gui_action_close(GUI_ACTION_CANCEL);
-        break;
-    case LV_KEY_LEFT:
-    case LV_KEY_UP:
-        lv_group_focus_prev(group);
-        break;
-    case LV_KEY_RIGHT:
-    case LV_KEY_DOWN:
-        lv_group_focus_next(group);
-        break;
-    default:
-        break;
-    }
-}
-
-/**
- * @brief Cancelled from outside (see gui_modal_cancel_open()): close without an action.
+ * @brief Cancel, B, or cancelled from outside (see gui_modal_cancel_open()): close without an action.
  */
 static void gui_action_cancel_cb(void *user_data)
 {

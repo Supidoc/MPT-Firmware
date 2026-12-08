@@ -64,17 +64,14 @@ typedef struct {
  *****************************************/
 static void gui_set_time_load_initial(int32_t values[GUI_TIME_FIELD_COUNT]);
 static void gui_set_time_create_field(lv_obj_t *row, gui_time_field_id_t id);
-static lv_obj_t *gui_set_time_add_button(const char *text, lv_event_cb_t clicked_cb);
 static void gui_set_time_update_label(gui_time_field_id_t id);
 static void gui_set_time_step(gui_time_field_id_t id, int32_t delta);
 static void gui_set_time_clamp_day(void);
 static int32_t gui_set_time_days_in_month(int32_t month, int32_t year);
 static void gui_set_time_close(void);
-static void gui_set_time_save_cb(lv_event_t *e);
-static void gui_set_time_cancel_cb(lv_event_t *e);
+static void gui_set_time_save_cb(void *user_data);
+static void gui_set_time_cancel_cb(void *user_data);
 static void gui_set_time_field_key_cb(lv_event_t *e);
-static void gui_set_time_button_key_cb(lv_event_t *e);
-static void gui_set_time_modal_cancel_cb(void *user_data);
 
 /*****************************
  *     Private Variables     *
@@ -108,7 +105,8 @@ bool gui_set_time_dialog_show(const gui_clock_service_t *clock, gui_set_time_sav
         .on_saved = on_saved,
         .user_data = user_data,
     };
-    gui_modal_set_cancel_cb(modal, gui_set_time_modal_cancel_cb, NULL);
+    gui_modal_set_cancel_cb(modal, gui_set_time_cancel_cb, NULL);
+    gui_modal_set_primary_cb(modal, gui_set_time_save_cb, NULL);
     gui_modal_set_keep_open(modal, keep_open);
 
     bool valid = clock == NULL || clock->is_valid == NULL || clock->is_valid();
@@ -141,8 +139,8 @@ bool gui_set_time_dialog_show(const gui_clock_service_t *clock, gui_set_time_sav
         gui_set_time_create_field(row, (gui_time_field_id_t) i);
     }
 
-    gui_set_time_add_button("Cancel", gui_set_time_cancel_cb);
-    s_dialog.btn_save = gui_set_time_add_button("Save", gui_set_time_save_cb);
+    gui_modal_add_button(modal, "Cancel", gui_set_time_cancel_cb, NULL);
+    s_dialog.btn_save = gui_modal_add_button(modal, "Save", gui_set_time_save_cb, NULL);
 
     // Tighter than the theme's padding: a smaller box is faster to draw and to uncover again
     lv_obj_set_style_pad_ver(content, GUI_SET_TIME_DIALOG_PAD, 0);
@@ -188,7 +186,7 @@ static void gui_set_time_create_field(lv_obj_t *row, gui_time_field_id_t id)
     lv_obj_set_style_bg_color(field, lv_color_hex(GUI_COLOR_FOCUS), LV_STATE_FOCUSED);
     lv_obj_set_style_outline_width(field, 0, LV_STATE_FOCUS_KEY);
     lv_obj_add_event_cb(field, gui_set_time_field_key_cb, LV_EVENT_KEY, (void *)(uintptr_t) id);
-    lv_group_add_obj(gui_modal_get_group(s_dialog.modal), field);
+    gui_modal_add_field(s_dialog.modal, field);
 
     lv_obj_t *label = lv_label_create(field);
     lv_obj_set_style_text_font(label, &lv_font_montserrat_18, 0);
@@ -204,19 +202,6 @@ static void gui_set_time_create_field(lv_obj_t *row, gui_time_field_id_t id)
         // Wider gap between time and date
         lv_obj_set_style_margin_right(field, GUI_TIME_DATE_GAP, 0);
     }
-}
-
-/**
- * @brief Create a footer button that is part of the dialog's focus group.
- */
-static lv_obj_t *gui_set_time_add_button(const char *text, lv_event_cb_t clicked_cb)
-{
-    lv_obj_t *btn = lv_msgbox_add_footer_button(gui_modal_get_box(s_dialog.modal), text);
-    lv_obj_set_style_border_color(btn, lv_color_hex(GUI_COLOR_FOCUS), LV_STATE_FOCUSED);
-    lv_obj_add_event_cb(btn, clicked_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(btn, gui_set_time_button_key_cb, LV_EVENT_KEY, NULL);
-    lv_group_add_obj(gui_modal_get_group(s_dialog.modal), btn);
-    return btn;
 }
 
 static void gui_set_time_update_label(gui_time_field_id_t id)
@@ -284,9 +269,9 @@ static void gui_set_time_close(void)
 /**
  * @brief Save the entered time. On error the dialog stays open so the user can retry.
  */
-static void gui_set_time_save_cb(lv_event_t *e)
+static void gui_set_time_save_cb(void *arg)
 {
-    (void)e;
+    (void)arg;
     if (s_dialog.modal == NULL) {
         return;
     }
@@ -316,16 +301,18 @@ static void gui_set_time_save_cb(lv_event_t *e)
     }
 }
 
-static void gui_set_time_cancel_cb(lv_event_t *e)
+/**
+ * @brief Cancel, B, or cancelled from outside (see gui_modal_cancel_open()): close without saving.
+ */
+static void gui_set_time_cancel_cb(void *user_data)
 {
-    (void)e;
+    (void)user_data;
     gui_set_time_close();
 }
 
 /**
- * @brief Up/Down change the value; Left/Right move between fields; Esc cancels.
- *        Enter is not used for moving:
- *        LVGL sends the click on key release to whatever is focused then, e.g. Save.
+ * @brief Up/Down change the value (holding repeats); Left/Right move between the fields and on to
+ *        the buttons. A (save) and B (cancel) are handled by the modal.
  */
 static void gui_set_time_field_key_cb(lv_event_t *e)
 {
@@ -345,43 +332,7 @@ static void gui_set_time_field_key_cb(lv_event_t *e)
     case LV_KEY_RIGHT:
         lv_group_focus_next(group);
         break;
-    case LV_KEY_ESC:
-        gui_set_time_close();
-        break;
     default:
         break;
     }
-}
-
-/**
- * @brief Esc cancels; arrow keys move between the footer buttons and back to the fields.
- */
-static void gui_set_time_button_key_cb(lv_event_t *e)
-{
-    lv_group_t *group = gui_modal_get_group(s_dialog.modal);
-
-    switch (lv_event_get_key(e)) {
-    case LV_KEY_ESC:
-        gui_set_time_close();
-        break;
-    case LV_KEY_LEFT:
-    case LV_KEY_UP:
-        lv_group_focus_prev(group);
-        break;
-    case LV_KEY_RIGHT:
-    case LV_KEY_DOWN:
-        lv_group_focus_next(group);
-        break;
-    default:
-        break;
-    }
-}
-
-/**
- * @brief Cancelled from outside (see gui_modal_cancel_open()): close without saving.
- */
-static void gui_set_time_modal_cancel_cb(void *user_data)
-{
-    (void)user_data;
-    gui_set_time_close();
 }

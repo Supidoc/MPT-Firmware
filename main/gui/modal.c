@@ -32,6 +32,14 @@ typedef struct {
     lv_group_t *group;
 } gui_modal_indev_backup_t;
 
+/**
+ * @brief Action of a footer button.
+ */
+typedef struct {
+    gui_modal_action_cb_t cb;
+    void *user_data;
+} gui_modal_button_t;
+
 struct gui_modal {
     lv_obj_t *box;
     lv_group_t *group;
@@ -39,12 +47,21 @@ struct gui_modal {
     size_t indev_count;
     gui_modal_cancel_cb_t cancel_cb;
     void *cancel_user_data;
+    gui_modal_action_cb_t primary_cb;
+    void *primary_user_data;
+    gui_modal_button_t buttons[GUI_MODAL_MAX_BUTTONS];
+    size_t button_count;
     bool keep_open;
 };
 
 /*****************************************
  *     Private Function Declarations     *
  *****************************************/
+static void gui_modal_cancel(gui_modal_t *modal);
+static void gui_modal_field_key_cb(lv_event_t *e);
+static void gui_modal_field_clicked_cb(lv_event_t *e);
+static void gui_modal_button_key_cb(lv_event_t *e);
+static void gui_modal_button_clicked_cb(lv_event_t *e);
 
 /****************************
  *     Public Variables     *
@@ -56,6 +73,11 @@ struct gui_modal {
 
 /** The open modal, or NULL. Only one modal can be open at a time. */
 static gui_modal_t *s_open_modal = NULL;
+
+/** Footer button style, shared: local styles would cost LVGL heap per button. */
+static lv_style_t s_button_style;
+static lv_style_t s_button_focused_style;
+static bool s_styles_ready = false;
 
 /*******************************************
  *     Public Function Implementations     *
@@ -130,6 +152,47 @@ void gui_modal_show(gui_modal_t *modal, lv_obj_t *focus)
     lv_obj_set_hidden(modal->box, false);
 }
 
+void gui_modal_add_field(gui_modal_t *modal, lv_obj_t *field)
+{
+    lv_obj_add_event_cb(field, gui_modal_field_key_cb, LV_EVENT_KEY, NULL);
+    lv_obj_add_event_cb(field, gui_modal_field_clicked_cb, LV_EVENT_CLICKED, NULL);
+    lv_group_add_obj(modal->group, field);
+}
+
+lv_obj_t *gui_modal_add_button(gui_modal_t *modal, const char *text, gui_modal_action_cb_t cb, void *user_data)
+{
+    if (modal->button_count >= GUI_MODAL_MAX_BUTTONS) {
+        return NULL;
+    }
+    size_t index = modal->button_count++;
+    modal->buttons[index] = (gui_modal_button_t) {
+        .cb = cb, .user_data = user_data
+    };
+
+    if (!s_styles_ready) {
+        // Narrower than the theme's buttons, so that five fit side by side
+        lv_style_init(&s_button_style);
+        lv_style_set_pad_hor(&s_button_style, GUI_DIALOG_BUTTON_PAD_HOR);
+        lv_style_init(&s_button_focused_style);
+        lv_style_set_border_color(&s_button_focused_style, lv_color_hex(GUI_COLOR_FOCUS));
+        s_styles_ready = true;
+    }
+
+    lv_obj_t *btn = lv_msgbox_add_footer_button(modal->box, text);
+    lv_obj_add_style(btn, &s_button_style, 0);
+    lv_obj_add_style(btn, &s_button_focused_style, LV_STATE_FOCUSED);
+    lv_obj_add_event_cb(btn, gui_modal_button_key_cb, LV_EVENT_KEY, NULL);
+    lv_obj_add_event_cb(btn, gui_modal_button_clicked_cb, LV_EVENT_CLICKED, (void *)(uintptr_t)index);
+    lv_group_add_obj(modal->group, btn);
+    return btn;
+}
+
+void gui_modal_set_primary_cb(gui_modal_t *modal, gui_modal_action_cb_t cb, void *user_data)
+{
+    modal->primary_cb = cb;
+    modal->primary_user_data = user_data;
+}
+
 void gui_modal_set_cancel_cb(gui_modal_t *modal, gui_modal_cancel_cb_t cb, void *user_data)
 {
     modal->cancel_cb = cb;
@@ -156,13 +219,7 @@ bool gui_modal_cancel_open(void)
         return false;
     }
 
-    if (modal->cancel_cb != NULL) {
-        modal->cancel_cb(modal->cancel_user_data);
-    }
-    // Without a callback, or if the callback did not close it
-    if (s_open_modal == modal) {
-        gui_modal_close(modal);
-    }
+    gui_modal_cancel(modal);
     return true;
 }
 
@@ -189,3 +246,78 @@ void gui_modal_close(gui_modal_t *modal)
 /********************************************
  *     Private Function Implementations     *
  ********************************************/
+
+/**
+ * @brief Cancel through the cancel callback; close directly without one (or if it did not close).
+ */
+static void gui_modal_cancel(gui_modal_t *modal)
+{
+    if (modal->cancel_cb != NULL) {
+        modal->cancel_cb(modal->cancel_user_data);
+    }
+    if (s_open_modal == modal) {
+        gui_modal_close(modal);
+    }
+}
+
+/**
+ * @brief B on a field cancels; the field handles the D-pad itself.
+ */
+static void gui_modal_field_key_cb(lv_event_t *e)
+{
+    if (lv_event_get_key(e) == LV_KEY_ESC && s_open_modal != NULL) {
+        gui_modal_cancel(s_open_modal);
+    }
+}
+
+/**
+ * @brief A on a field (sent on release) runs the primary action.
+ */
+static void gui_modal_field_clicked_cb(lv_event_t *e)
+{
+    (void)e;
+    gui_modal_t *modal = s_open_modal;
+    if (modal != NULL && modal->primary_cb != NULL) {
+        modal->primary_cb(modal->primary_user_data);
+    }
+}
+
+/**
+ * @brief B cancels; the D-pad moves between the buttons (and back to the fields).
+ */
+static void gui_modal_button_key_cb(lv_event_t *e)
+{
+    gui_modal_t *modal = s_open_modal;
+    if (modal == NULL) {
+        return;
+    }
+
+    switch (lv_event_get_key(e)) {
+    case LV_KEY_ESC:
+        gui_modal_cancel(modal);
+        break;
+    case LV_KEY_LEFT:
+    case LV_KEY_UP:
+        lv_group_focus_prev(modal->group);
+        break;
+    case LV_KEY_RIGHT:
+    case LV_KEY_DOWN:
+        lv_group_focus_next(modal->group);
+        break;
+    default:
+        break;
+    }
+}
+
+/**
+ * @brief A on a footer button (sent on release) runs its action.
+ */
+static void gui_modal_button_clicked_cb(lv_event_t *e)
+{
+    gui_modal_t *modal = s_open_modal;
+    size_t index = (size_t)(uintptr_t)lv_event_get_user_data(e);
+    if (modal == NULL || index >= modal->button_count || modal->buttons[index].cb == NULL) {
+        return;
+    }
+    modal->buttons[index].cb(modal->buttons[index].user_data);
+}

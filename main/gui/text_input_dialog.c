@@ -44,18 +44,15 @@ typedef struct {
  *     Private Function Declarations     *
  *****************************************/
 static void gui_text_input_create_cells(lv_obj_t *parent);
-static lv_obj_t *gui_text_input_add_button(const char *text, lv_event_cb_t clicked_cb);
 static void gui_text_input_update_cell(size_t index);
 static void gui_text_input_step_char(int32_t delta);
 static void gui_text_input_move_cursor(int32_t delta);
 static void gui_text_input_show_cursor(bool show);
 static void gui_text_input_close(void);
-static void gui_text_input_save_cb(lv_event_t *e);
-static void gui_text_input_cancel_cb(lv_event_t *e);
+static void gui_text_input_save_cb(void *user_data);
+static void gui_text_input_cancel_cb(void *user_data);
 static void gui_text_input_cells_key_cb(lv_event_t *e);
 static void gui_text_input_cells_focus_cb(lv_event_t *e);
-static void gui_text_input_button_key_cb(lv_event_t *e);
-static void gui_text_input_modal_cancel_cb(void *user_data);
 
 /*****************************
  *     Private Variables     *
@@ -90,7 +87,8 @@ bool gui_text_input_show(const char *title, const char *initial, size_t max_len,
         .user_data = user_data,
         .max_len = max_len,
     };
-    gui_modal_set_cancel_cb(modal, gui_text_input_modal_cancel_cb, NULL);
+    gui_modal_set_cancel_cb(modal, gui_text_input_cancel_cb, NULL);
+    gui_modal_set_primary_cb(modal, gui_text_input_save_cb, NULL);
 
     memset(s_dialog.text, ' ', max_len);
     s_dialog.text[max_len] = '\0';
@@ -107,8 +105,8 @@ bool gui_text_input_show(const char *title, const char *initial, size_t max_len,
     lv_msgbox_add_text(box, title);
     gui_text_input_create_cells(content);
 
-    gui_text_input_add_button("Cancel", gui_text_input_cancel_cb);
-    s_dialog.btn_save = gui_text_input_add_button("Save", gui_text_input_save_cb);
+    gui_modal_add_button(modal, "Cancel", gui_text_input_cancel_cb, NULL);
+    s_dialog.btn_save = gui_modal_add_button(modal, "Save", gui_text_input_save_cb, NULL);
 
     // Tighter than the theme's padding: a smaller box is faster to draw and to uncover again
     lv_obj_set_style_pad_ver(content, GUI_DIALOG_PAD, 0);
@@ -137,7 +135,7 @@ static void gui_text_input_create_cells(lv_obj_t *parent)
     lv_obj_add_event_cb(row, gui_text_input_cells_key_cb, LV_EVENT_KEY, NULL);
     lv_obj_add_event_cb(row, gui_text_input_cells_focus_cb, LV_EVENT_FOCUSED, NULL);
     lv_obj_add_event_cb(row, gui_text_input_cells_focus_cb, LV_EVENT_DEFOCUSED, NULL);
-    lv_group_add_obj(gui_modal_get_group(s_dialog.modal), row);
+    gui_modal_add_field(s_dialog.modal, row);
     s_dialog.cells_row = row;
 
     // Shared styles: per-cell local styles would cost several kB of LVGL heap for 12 cells
@@ -167,19 +165,6 @@ static void gui_text_input_create_cells(lv_obj_t *parent)
         s_dialog.cells[i] = cell;
         gui_text_input_update_cell(i);
     }
-}
-
-/**
- * @brief Create a footer button that is part of the dialog's focus group.
- */
-static lv_obj_t *gui_text_input_add_button(const char *text, lv_event_cb_t clicked_cb)
-{
-    lv_obj_t *btn = lv_msgbox_add_footer_button(gui_modal_get_box(s_dialog.modal), text);
-    lv_obj_set_style_border_color(btn, lv_color_hex(GUI_COLOR_FOCUS), LV_STATE_FOCUSED);
-    lv_obj_add_event_cb(btn, clicked_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(btn, gui_text_input_button_key_cb, LV_EVENT_KEY, NULL);
-    lv_group_add_obj(gui_modal_get_group(s_dialog.modal), btn);
-    return btn;
 }
 
 static void gui_text_input_update_cell(size_t index)
@@ -244,9 +229,9 @@ static void gui_text_input_close(void)
 /**
  * @brief Remove trailing spaces and, if anything is left, close and report the text.
  */
-static void gui_text_input_save_cb(lv_event_t *e)
+static void gui_text_input_save_cb(void *arg)
 {
-    (void)e;
+    (void)arg;
     if (s_dialog.modal == NULL) {
         return;
     }
@@ -272,16 +257,18 @@ static void gui_text_input_save_cb(lv_event_t *e)
     }
 }
 
-static void gui_text_input_cancel_cb(lv_event_t *e)
+/**
+ * @brief Cancel, B, or cancelled from outside (see gui_modal_cancel_open()): close without saving.
+ */
+static void gui_text_input_cancel_cb(void *user_data)
 {
-    (void)e;
+    (void)user_data;
     gui_text_input_close();
 }
 
 /**
  * @brief Up/Down change the character, Left/Right move the cursor (past the first or last cell
- *        to the buttons), Esc cancels. Enter is not used for moving:
- *        LVGL sends the click on key release to whatever is focused then, e.g. Save.
+ *        to the buttons). A (save) and B (cancel) are handled by the modal.
  */
 static void gui_text_input_cells_key_cb(lv_event_t *e)
 {
@@ -306,9 +293,6 @@ static void gui_text_input_cells_key_cb(lv_event_t *e)
             gui_text_input_move_cursor(1);
         }
         break;
-    case LV_KEY_ESC:
-        gui_text_input_close();
-        break;
     default:
         break;
     }
@@ -320,37 +304,4 @@ static void gui_text_input_cells_key_cb(lv_event_t *e)
 static void gui_text_input_cells_focus_cb(lv_event_t *e)
 {
     gui_text_input_show_cursor(lv_event_get_code(e) == LV_EVENT_FOCUSED);
-}
-
-/**
- * @brief Esc cancels; arrow keys move between the footer buttons and back to the cells.
- */
-static void gui_text_input_button_key_cb(lv_event_t *e)
-{
-    lv_group_t *group = gui_modal_get_group(s_dialog.modal);
-
-    switch (lv_event_get_key(e)) {
-    case LV_KEY_ESC:
-        gui_text_input_close();
-        break;
-    case LV_KEY_LEFT:
-    case LV_KEY_UP:
-        lv_group_focus_prev(group);
-        break;
-    case LV_KEY_RIGHT:
-    case LV_KEY_DOWN:
-        lv_group_focus_next(group);
-        break;
-    default:
-        break;
-    }
-}
-
-/**
- * @brief Cancelled from outside (see gui_modal_cancel_open()): close without saving.
- */
-static void gui_text_input_modal_cancel_cb(void *user_data)
-{
-    (void)user_data;
-    gui_text_input_close();
 }

@@ -22,6 +22,18 @@ extern "C" {
  *     Public Macros / Defines     *
  ***********************************/
 
+/** Maximum number of footer buttons added with gui_modal_add_button(). */
+#define GUI_MODAL_MAX_BUTTONS 6
+
+/*
+ * Keys in every dialog:
+ *   A (LV_KEY_ENTER)  on a field (gui_modal_add_field()): the primary action; on a footer button:
+ *                     that button's action. A never moves the focus.
+ *   B (LV_KEY_ESC)    cancel (gui_modal_set_cancel_cb(), else close).
+ *   D-pad             moves within the content (handled by the field itself) and between the
+ *                     footer buttons (any direction moves to the previous / next button).
+ */
+
 /***************************
  *     Public Typedefs     *
  ***************************/
@@ -30,10 +42,16 @@ extern "C" {
 typedef struct gui_modal gui_modal_t;
 
 /**
- * @brief Closes the dialog without applying anything, as its Esc key would.
+ * @brief Closes the dialog without applying anything, as its B key (LV_KEY_ESC) does.
  * @param user_data The pointer passed to gui_modal_set_cancel_cb().
  */
 typedef void (*gui_modal_cancel_cb_t)(void *user_data);
+
+/**
+ * @brief A dialog action: the primary action (Save, Yes) or a footer button's action.
+ * @param user_data The pointer passed with the callback.
+ */
+typedef void (*gui_modal_action_cb_t)(void *user_data);
 
 /****************************
  *     Public Variables     *
@@ -66,10 +84,35 @@ lv_group_t *gui_modal_get_group(gui_modal_t *modal);
 void gui_modal_show(gui_modal_t *modal, lv_obj_t *focus);
 
 /**
- * @brief Set how the dialog is cancelled from outside, e.g. when the screen turns off
+ * @brief Add a content widget (e.g. a value field) to the dialog's focus group. A (its CLICKED
+ *        event) runs the primary action and B cancels; the widget handles the D-pad itself.
+ */
+void gui_modal_add_field(gui_modal_t *modal, lv_obj_t *field);
+
+/**
+ * @brief Add a footer button to the box and the focus group. A runs cb, B cancels, the D-pad
+ *        moves to the previous / next widget of the group.
+ * @param modal     Modal from gui_modal_create().
+ * @param text      Button text; copied.
+ * @param cb        Called on A; may be NULL.
+ * @param user_data Passed to cb.
+ * @return The button, or NULL if GUI_MODAL_MAX_BUTTONS buttons exist already.
+ */
+lv_obj_t *gui_modal_add_button(gui_modal_t *modal, const char *text, gui_modal_action_cb_t cb, void *user_data);
+
+/**
+ * @brief Set the primary action (Save, Yes) that A runs on any field (gui_modal_add_field()).
+ * @param modal     Modal from gui_modal_create().
+ * @param cb        The action; NULL: A does nothing on fields.
+ * @param user_data Passed to cb.
+ */
+void gui_modal_set_primary_cb(gui_modal_t *modal, gui_modal_action_cb_t cb, void *user_data);
+
+/**
+ * @brief Set how the dialog is cancelled: by B, and from outside, e.g. when the screen turns off
  *        (see gui_modal_cancel_open()). The callback must close the modal with gui_modal_close().
  * @param modal     Modal from gui_modal_create().
- * @param cb        Cancel callback; NULL makes gui_modal_cancel_open() close the modal directly.
+ * @param cb        Cancel callback; NULL makes B and gui_modal_cancel_open() close the modal directly.
  * @param user_data Passed to cb.
  */
 void gui_modal_set_cancel_cb(gui_modal_t *modal, gui_modal_cancel_cb_t cb, void *user_data);

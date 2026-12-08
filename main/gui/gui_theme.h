@@ -16,8 +16,8 @@
 #define GUI_COUNTER_PANEL_WIDTH 400
 #define GUI_COUNTER_PANEL_HEIGHT 118 /* fills the area below the status bar */
 #define GUI_COUNTER_WIDTH 100
-#define GUI_COUNTER_HEIGHT 100 /* title + 32 px value + button row without overlap */
-#define GUI_COUNTER_BUTTON_SIZE 20
+#define GUI_COUNTER_HEIGHT 100
+#define GUI_COUNTER_RADIUS 4 /* small: the straight focus frame edges cover the corners */
 #define GUI_PANEL_PADDING 8
 #define GUI_COUNTER_PANEL_PAD_VER 4
 #define GUI_DIALOG_WIDTH 260
@@ -42,7 +42,8 @@
 #define GUI_OPTION_VALUE_WIDTH 130
 #define GUI_BATTERY_NAME_WIDTH 76
 #define GUI_BATTERY_ROW_HEIGHT 26
-#define GUI_ACTION_DIALOG_WIDTH 380
+#define GUI_ACTION_DIALOG_WIDTH 416 /* five buttons side by side */
+#define GUI_DIALOG_BUTTON_PAD_HOR 12
 #define GUI_TEXT_INPUT_DIALOG_WIDTH 320
 #define GUI_TEXT_CELL_WIDTH 20
 #define GUI_TEXT_CELL_HEIGHT 26

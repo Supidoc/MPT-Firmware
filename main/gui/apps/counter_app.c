@@ -9,13 +9,21 @@
  *     Includes    *
  ********************/
 #include "counter_app.h"
+#include <stdio.h>
+#include <string.h>
 #include "lvgl.h"
+#include "action_dialog.h"
+#include "confirm_dialog.h"
 #include "gui_theme.h"
+#include "text_input_dialog.h"
 
 /************************************
  *     Private Macros / Defines    *
  ************************************/
-#define GUI_NO_COUNTERS_TEXT "No counters - add one in " LV_SYMBOL_SETTINGS " Settings"
+#define GUI_NO_COUNTERS_TEXT "No counters yet - press Start to add one"
+#define GUI_NEW_COUNTER_NAME "Counter %u"
+#define GUI_COUNTER_TEXT_MAX 48 /* dialog questions */
+#define GUI_COUNTER_VALUE_Y 8   /* value below the card's center, under the name */
 
 /***************************
  *     Private Typedefs     *
@@ -32,22 +40,55 @@ typedef struct {
     lv_obj_t *card;        /**< The card, or NULL. */
 } gui_counter_slot_t;
 
+/** Entries of the options menu. */
+typedef enum {
+    GUI_COUNTER_ACTION_RENAME,
+    GUI_COUNTER_ACTION_RESET,
+    GUI_COUNTER_ACTION_DELETE,
+    GUI_COUNTER_ACTION_ADD,
+    GUI_COUNTER_ACTION_COUNT,
+} gui_counter_action_t;
+
+/** Dialog to open once the options menu is gone. */
+typedef enum {
+    GUI_COUNTER_DIALOG_NONE,
+    GUI_COUNTER_DIALOG_RENAME,
+    GUI_COUNTER_DIALOG_RESET,
+    GUI_COUNTER_DIALOG_DELETE,
+} gui_counter_dialog_t;
+
+/** Edges of the focus frame. */
+typedef enum {
+    GUI_FRAME_TOP,
+    GUI_FRAME_BOTTOM,
+    GUI_FRAME_LEFT,
+    GUI_FRAME_RIGHT,
+    GUI_FRAME_COUNT,
+} gui_frame_edge_t;
+
 /*****************************************
  *     Private Function Declarations     *
  *****************************************/
 static void gui_counter_create(lv_obj_t *content, lv_group_t *group);
 static void gui_counter_destroy(void);
+static void gui_counter_menu(void);
 static void gui_counter_build(void);
-static void gui_counter_init_card_styles(void);
+static void gui_counter_init_styles(void);
 static gui_counter_slot_t *gui_counter_find_slot(uint8_t id);
-static void gui_counter_create_card(lv_obj_t *parent, gui_counter_slot_t *slot, const char *name);
-static lv_obj_t *gui_counter_create_button(lv_obj_t *parent, const char *text, lv_align_t align, lv_event_cb_t clicked_cb, gui_counter_slot_t *slot);
 static lv_obj_t *gui_counter_create_row(lv_obj_t *parent, size_t count);
-static void gui_counter_increment_cb(lv_event_t *e);
-static void gui_counter_decrement_cb(lv_event_t *e);
-static void gui_counter_focused_cb(lv_event_t *e);
+static void gui_counter_create_card(lv_obj_t *parent, gui_counter_slot_t *slot, const char *name);
+static void gui_counter_create_frame(void);
+static void gui_counter_select(size_t index);
+static void gui_counter_step(int32_t delta);
 static void gui_counter_key_cb(lv_event_t *e);
 static void gui_counter_changed_cb(lv_observer_t *observer, lv_subject_t *subject);
+static void gui_counter_action_cb(size_t index, void *user_data);
+static void gui_counter_add(void);
+static void gui_counter_open_dialog(gui_counter_dialog_t dialog);
+static void gui_counter_dialog_async_cb(void *user_data);
+static void gui_counter_renamed_cb(const char *text, void *user_data);
+static void gui_counter_reset_confirmed_cb(void *user_data);
+static void gui_counter_delete_confirmed_cb(void *user_data);
 
 /*****************************
  *     Private Variables     *
@@ -59,23 +100,36 @@ static const gui_app_t s_app = {
     .in_launcher = true,
     .create = gui_counter_create,
     .destroy = gui_counter_destroy,
-    .on_menu = NULL,
+    .on_menu = gui_counter_menu,
+};
+
+static const char *const s_action_names[GUI_COUNTER_ACTION_COUNT] = {
+    [GUI_COUNTER_ACTION_RENAME] = "Rename",
+    [GUI_COUNTER_ACTION_RESET]  = "Reset",
+    [GUI_COUNTER_ACTION_DELETE] = "Delete",
+    [GUI_COUNTER_ACTION_ADD]    = "Add counter",
 };
 
 static const gui_counter_store_t *s_store = NULL;
 static lv_obj_t *s_content = NULL; /**< The app's content area while it is shown, else NULL. */
 static lv_group_t *s_group = NULL;
-static bool s_rebuilding = false;  /**< Suppresses saving and scrolling while slots are reassigned. */
+static lv_obj_t *s_frame[GUI_FRAME_COUNT]; /**< Focus frame around the selected card. */
+static bool s_rebuilding = false;  /**< Suppresses saving while slots are reassigned. */
 static gui_counter_slot_t s_slots[GUI_COUNTER_MAX];
 static gui_counter_info_t s_list[GUI_COUNTER_MAX]; /**< Names, in slot order. */
 static size_t s_count = 0;
+static size_t s_selected = 0; /**< Selected card; kept while the app is closed. */
 
-/* Card styles shared by all cards: local styles would cost LVGL heap (64 kB on the device) per card */
+/* Options menu: the actions offered and the dialog to open next */
+static gui_counter_action_t s_menu_actions[GUI_COUNTER_ACTION_COUNT];
+static const char *s_menu_names[GUI_COUNTER_ACTION_COUNT];
+static gui_counter_dialog_t s_pending_dialog = GUI_COUNTER_DIALOG_NONE;
+
+/* Styles shared by all cards: local styles would cost LVGL heap (64 kB on the device) per card */
 static lv_style_t s_card_style;
 static lv_style_t s_title_style;
 static lv_style_t s_value_style;
-static lv_style_t s_button_style;
-static lv_style_t s_button_focused_style;
+static lv_style_t s_frame_style;
 static bool s_styles_ready = false;
 
 /*******************************************
@@ -162,6 +216,11 @@ bool gui_counter_set_value(uint8_t id, int32_t value)
     return true;
 }
 
+size_t gui_counter_get_selected(void)
+{
+    return s_selected;
+}
+
 /********************************************
  *     Private Function Implementations     *
  ********************************************/
@@ -175,10 +234,15 @@ static void gui_counter_create(lv_obj_t *content, lv_group_t *group)
 
 static void gui_counter_destroy(void)
 {
+    lv_async_call_cancel(gui_counter_dialog_async_cb, NULL);
+    s_pending_dialog = GUI_COUNTER_DIALOG_NONE;
     s_content = NULL;
     s_group = NULL;
     for (size_t i = 0; i < GUI_COUNTER_MAX; i++) {
         s_slots[i].card = NULL;
+    }
+    for (size_t i = 0; i < GUI_FRAME_COUNT; i++) {
+        s_frame[i] = NULL;
     }
 
     // Leaving the app is a good moment to write debounced values
@@ -188,76 +252,109 @@ static void gui_counter_destroy(void)
 }
 
 /**
- * @brief (Re)create the cards from the slots and focus the first counter's "+".
+ * @brief Start: Rename / Reset / Delete the selected counter, or add one.
+ */
+static void gui_counter_menu(void)
+{
+    size_t count = 0;
+    if (s_count > 0) {
+        s_menu_actions[count++] = GUI_COUNTER_ACTION_RENAME;
+        s_menu_actions[count++] = GUI_COUNTER_ACTION_RESET;
+        s_menu_actions[count++] = GUI_COUNTER_ACTION_DELETE;
+    }
+    if (s_count < GUI_COUNTER_MAX && s_store != NULL && s_store->add != NULL) {
+        s_menu_actions[count++] = GUI_COUNTER_ACTION_ADD;
+    }
+    if (count == 0) {
+        return;
+    }
+    for (size_t i = 0; i < count; i++) {
+        s_menu_names[i] = s_action_names[s_menu_actions[i]];
+    }
+
+    const char *title = s_count > 0 ? s_list[s_selected].name : "Counters";
+    gui_action_dialog_show(title, s_menu_names, count, gui_counter_action_cb, NULL);
+}
+
+/**
+ * @brief (Re)create the cards from the slots and select the remembered card.
+ *        A single page object has the focus and receives the keys; the cards are not focusable.
  */
 static void gui_counter_build(void)
 {
-    gui_counter_init_card_styles();
+    gui_counter_init_styles();
 
-    // Deleting the focused button moves the focus through the other buttons being deleted
-    s_rebuilding = true;
     lv_group_remove_all_objs(s_group);
     lv_obj_clean(s_content);
     for (size_t i = 0; i < GUI_COUNTER_MAX; i++) {
         s_slots[i].card = NULL;
     }
+    for (size_t i = 0; i < GUI_FRAME_COUNT; i++) {
+        s_frame[i] = NULL;
+    }
+
+    lv_obj_t *page = lv_obj_create(s_content);
+    lv_obj_remove_style_all(page);
+    lv_obj_set_size(page, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_scrollable(page, false);
+    lv_obj_set_scroll_on_focus(page, false);
+    lv_obj_add_event_cb(page, gui_counter_key_cb, LV_EVENT_KEY, NULL);
+    lv_group_add_obj(s_group, page);
 
     if (s_count == 0) {
-        // The hint takes the focus so that B reaches the app
-        lv_obj_t *hint = lv_label_create(s_content);
+        lv_obj_t *hint = lv_label_create(page);
         lv_label_set_text_static(hint, GUI_NO_COUNTERS_TEXT);
+        lv_obj_set_style_text_color(hint, lv_color_hex(GUI_COLOR_SECONDARY_TEXT), 0);
         lv_obj_center(hint);
-        lv_obj_add_event_cb(hint, gui_counter_key_cb, LV_EVENT_KEY, NULL);
-        lv_group_add_obj(s_group, hint);
-        s_rebuilding = false;
+        s_selected = 0;
         return;
     }
 
-    lv_obj_t *row = gui_counter_create_row(s_content, s_count);
+    lv_obj_t *row = gui_counter_create_row(page, s_count);
     for (size_t i = 0; i < s_count; i++) {
         gui_counter_create_card(row, &s_slots[i], s_list[i].name);
     }
-    s_rebuilding = false;
+    gui_counter_create_frame();
 
-    // Start on the first counter's "+" (the last child: title, value, "-", "+")
-    lv_obj_t *first_inc = lv_obj_get_child(s_slots[0].card, -1);
-    lv_group_focus_obj(first_inc);
+    // Lay out the cards now, so that scrolling to the selected one knows where it is
+    lv_obj_update_layout(row);
+    gui_counter_select(LV_MIN(s_selected, s_count - 1));
 }
 
 /**
  * @brief Initialize the styles shared by all counter cards.
  */
-static void gui_counter_init_card_styles(void)
+static void gui_counter_init_styles(void)
 {
     if (s_styles_ready) {
         return;
     }
 
-    // Title on top (cut with dots if too wide), value directly under it, leaving the bottom row
-    // free for the buttons. TOP_MID alignment is kept by LVGL, so the value stays centered as its
-    // width changes.
-    int32_t title_height = lv_font_get_line_height(LV_FONT_DEFAULT);
-
+    // Without theme styles: no padding (children are placed by alignment), no border (the focus
+    // frame is drawn by separate edge objects, see gui_counter_create_frame())
     lv_style_init(&s_card_style);
     lv_style_set_size(&s_card_style, GUI_COUNTER_WIDTH, GUI_COUNTER_HEIGHT);
-    lv_style_set_pad_all(&s_card_style, GUI_PANEL_PADDING);
+    lv_style_set_radius(&s_card_style, GUI_COUNTER_RADIUS);
+    lv_style_set_bg_color(&s_card_style, lv_color_hex(GUI_COLOR_CARD_BG));
+    lv_style_set_bg_opa(&s_card_style, LV_OPA_COVER);
+    lv_style_set_text_color(&s_card_style, lv_color_white());
 
+    // Name on top (cut with dots if too wide), the value centered below it. Alignment is kept by
+    // LVGL, so the value stays centered as its width changes.
     lv_style_init(&s_title_style);
-    lv_style_set_size(&s_title_style, lv_pct(100), title_height);
+    lv_style_set_size(&s_title_style, GUI_COUNTER_WIDTH - 2 * GUI_PANEL_PADDING, lv_font_get_line_height(LV_FONT_DEFAULT));
     lv_style_set_text_align(&s_title_style, LV_TEXT_ALIGN_CENTER);
     lv_style_set_align(&s_title_style, LV_ALIGN_TOP_MID);
+    lv_style_set_y(&s_title_style, GUI_PANEL_PADDING);
 
     lv_style_init(&s_value_style);
     lv_style_set_text_font(&s_value_style, &lv_font_montserrat_32);
-    lv_style_set_align(&s_value_style, LV_ALIGN_TOP_MID);
-    lv_style_set_y(&s_value_style, title_height);
+    lv_style_set_align(&s_value_style, LV_ALIGN_CENTER);
+    lv_style_set_y(&s_value_style, GUI_COUNTER_VALUE_Y);
 
-    lv_style_init(&s_button_style);
-    lv_style_set_size(&s_button_style, GUI_COUNTER_BUTTON_SIZE, GUI_COUNTER_BUTTON_SIZE);
-    lv_style_set_pad_all(&s_button_style, 0);
-
-    lv_style_init(&s_button_focused_style);
-    lv_style_set_border_color(&s_button_focused_style, lv_color_hex(GUI_COLOR_FOCUS));
+    lv_style_init(&s_frame_style);
+    lv_style_set_bg_color(&s_frame_style, lv_color_hex(GUI_COLOR_FOCUS));
+    lv_style_set_bg_opa(&s_frame_style, LV_OPA_COVER);
 
     s_styles_ready = true;
 }
@@ -294,11 +391,15 @@ static lv_obj_t *gui_counter_create_row(lv_obj_t *parent, size_t count)
     lv_obj_set_style_pad_hor(row, gap, 0);
     lv_obj_set_style_pad_column(row, gap, 0);
     lv_obj_set_style_pad_ver(row, GUI_COUNTER_PANEL_PAD_VER, 0);
+    // Cards on the content background, like the launcher tiles
+    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(row, 0, 0);
 
     // Fewer cards than fit are centered; START keeps overflowing cards to the right, ready to scroll
     lv_flex_align_t main_align = count < GUI_COUNTERS_VISIBLE ? LV_FLEX_ALIGN_CENTER : LV_FLEX_ALIGN_START;
     lv_obj_set_flex_align(row, main_align, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
+    // Scrolled only by gui_counter_select(), without animation
     lv_obj_set_scrollable(row, count > GUI_COUNTERS_VISIBLE);
     lv_obj_set_scroll_dir(row, LV_DIR_HOR);
     lv_obj_set_scrollbar_mode(row, LV_SCROLLBAR_MODE_OFF);
@@ -310,11 +411,12 @@ static lv_obj_t *gui_counter_create_row(lv_obj_t *parent, size_t count)
 }
 
 /**
- * @brief Create a counter card: the name, the value, and - and + buttons.
+ * @brief Create a counter card: the name and the value.
  */
 static void gui_counter_create_card(lv_obj_t *parent, gui_counter_slot_t *slot, const char *name)
 {
     lv_obj_t *card = lv_obj_create(parent);
+    lv_obj_remove_style_all(card);
     lv_obj_add_style(card, &s_card_style, 0);
     lv_obj_set_scrollable(card, false);
     slot->card = card;
@@ -329,75 +431,87 @@ static void gui_counter_create_card(lv_obj_t *parent, gui_counter_slot_t *slot, 
     lv_obj_t *value_label = lv_label_create(card);
     lv_obj_add_style(value_label, &s_value_style, 0);
     lv_label_bind_text(value_label, slot->subject, "%d");
-
-    lv_obj_t *btn_dec = gui_counter_create_button(card, "-", LV_ALIGN_BOTTOM_LEFT, gui_counter_decrement_cb, slot);
-    lv_obj_t *btn_inc = gui_counter_create_button(card, "+", LV_ALIGN_BOTTOM_RIGHT, gui_counter_increment_cb, slot);
-
-    lv_group_add_obj(s_group, btn_dec);
-    lv_group_add_obj(s_group, btn_inc);
 }
 
 /**
- * @brief Create a small counter button that calls clicked_cb with the slot as user data.
+ * @brief Create the focus frame: four thin edge objects that are moved into the selected card.
+ *        A border style on the card itself would redraw the whole card on every selection; moving
+ *        the edges redraws only the strips they leave and enter.
  */
-static lv_obj_t *gui_counter_create_button(lv_obj_t *parent, const char *text, lv_align_t align, lv_event_cb_t clicked_cb, gui_counter_slot_t *slot)
+static void gui_counter_create_frame(void)
 {
-    lv_obj_t *btn = lv_button_create(parent);
-    lv_obj_add_style(btn, &s_button_style, 0);
-    lv_obj_add_style(btn, &s_button_focused_style, LV_STATE_FOCUSED);
-    lv_obj_set_style_align(btn, align, 0);
-
-    // LVGL's own scroll-on-focus animates, which redraws the whole row every frame on the slow
-    // SPI display; gui_counter_focused_cb() jumps instead
-    lv_obj_set_scroll_on_focus(btn, false);
-
-    lv_obj_t *btn_label = lv_label_create(btn);
-    lv_label_set_text_static(btn_label, text);
-    lv_obj_center(btn_label);
-
-    lv_obj_add_event_cb(btn, clicked_cb, LV_EVENT_CLICKED, slot);
-    lv_obj_add_event_cb(btn, gui_counter_focused_cb, LV_EVENT_FOCUSED, NULL);
-    lv_obj_add_event_cb(btn, gui_counter_key_cb, LV_EVENT_KEY, NULL);
-
-    return btn;
-}
-
-static void gui_counter_increment_cb(lv_event_t *e)
-{
-    gui_counter_slot_t *slot = lv_event_get_user_data(e);
-    lv_subject_set_int(slot->subject, lv_subject_get_int(slot->subject) + 1);
-}
-
-static void gui_counter_decrement_cb(lv_event_t *e)
-{
-    gui_counter_slot_t *slot = lv_event_get_user_data(e);
-    lv_subject_set_int(slot->subject, lv_subject_get_int(slot->subject) - 1);
-}
-
-/**
- * @brief Scroll the row without animation so the focused button's card is fully visible.
- */
-static void gui_counter_focused_cb(lv_event_t *e)
-{
-    if (s_rebuilding) {
-        return;
+    for (size_t i = 0; i < GUI_FRAME_COUNT; i++) {
+        lv_obj_t *edge = lv_obj_create(s_slots[0].card);
+        lv_obj_remove_style_all(edge);
+        lv_obj_add_style(edge, &s_frame_style, 0);
+        lv_obj_set_clickable(edge, false);
+        s_frame[i] = edge;
     }
 
-    lv_obj_t *card = lv_obj_get_parent(lv_event_get_target_obj(e));
+    lv_obj_set_size(s_frame[GUI_FRAME_TOP], LV_PCT(100), GUI_FOCUS_BORDER_WIDTH);
+    lv_obj_set_size(s_frame[GUI_FRAME_BOTTOM], LV_PCT(100), GUI_FOCUS_BORDER_WIDTH);
+    lv_obj_set_size(s_frame[GUI_FRAME_LEFT], GUI_FOCUS_BORDER_WIDTH, LV_PCT(100));
+    lv_obj_set_size(s_frame[GUI_FRAME_RIGHT], GUI_FOCUS_BORDER_WIDTH, LV_PCT(100));
+    lv_obj_align(s_frame[GUI_FRAME_TOP], LV_ALIGN_TOP_MID, 0, 0);
+    lv_obj_align(s_frame[GUI_FRAME_BOTTOM], LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_obj_align(s_frame[GUI_FRAME_LEFT], LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_align(s_frame[GUI_FRAME_RIGHT], LV_ALIGN_RIGHT_MID, 0, 0);
+}
+
+/**
+ * @brief Select a card: move the focus frame into it and scroll it fully into view (no animation:
+ *        every animation frame would redraw the whole row on the slow SPI display).
+ */
+static void gui_counter_select(size_t index)
+{
+    if (index >= s_count || s_slots[index].card == NULL) {
+        return;
+    }
+    s_selected = index;
+
+    lv_obj_t *card = s_slots[index].card;
+    for (size_t i = 0; i < GUI_FRAME_COUNT; i++) {
+        if (s_frame[i] != NULL && lv_obj_get_parent(s_frame[i]) != card) {
+            lv_obj_set_parent(s_frame[i], card);
+        }
+    }
     lv_obj_scroll_to_view(card, LV_ANIM_OFF);
 }
 
 /**
- * @brief Left/Right move between the buttons, B goes home.
+ * @brief Change the selected counter by delta.
+ */
+static void gui_counter_step(int32_t delta)
+{
+    if (s_selected >= s_count) {
+        return;
+    }
+    lv_subject_t *subject = s_slots[s_selected].subject;
+    lv_subject_set_int(subject, lv_subject_get_int(subject) + delta);
+}
+
+/**
+ * @brief Left/Right select the card, Up and A count up, Down counts down (holding Up/Down
+ *        repeats: LVGL sends the key again), B goes home. A acts on press here: it never opens
+ *        anything, so the release has nothing to reach.
  */
 static void gui_counter_key_cb(lv_event_t *e)
 {
     switch (lv_event_get_key(e)) {
     case LV_KEY_LEFT:
-        lv_group_focus_prev(s_group);
+        if (s_selected > 0) {
+            gui_counter_select(s_selected - 1);
+        }
         break;
     case LV_KEY_RIGHT:
-        lv_group_focus_next(s_group);
+        gui_counter_select(s_selected + 1);
+        break;
+    case LV_KEY_UP:
+    case LV_KEY_ENTER:
+        gui_counter_step(1);
+        break;
+    case LV_KEY_DOWN:
+        gui_counter_step(-1);
         break;
     case LV_KEY_ESC:
         gui_shell_home();
@@ -418,4 +532,123 @@ static void gui_counter_changed_cb(lv_observer_t *observer, lv_subject_t *subjec
         return;
     }
     s_store->save(slot->id, lv_subject_get_int(subject));
+}
+
+/**
+ * @brief An entry of the options menu was chosen. The menu is closed but its box is deleted
+ *        asynchronously, so a follow-up dialog is opened asynchronously too.
+ */
+static void gui_counter_action_cb(size_t index, void *user_data)
+{
+    (void)user_data;
+
+    switch (s_menu_actions[index]) {
+    case GUI_COUNTER_ACTION_RENAME:
+        gui_counter_open_dialog(GUI_COUNTER_DIALOG_RENAME);
+        break;
+    case GUI_COUNTER_ACTION_RESET:
+        gui_counter_open_dialog(GUI_COUNTER_DIALOG_RESET);
+        break;
+    case GUI_COUNTER_ACTION_DELETE:
+        gui_counter_open_dialog(GUI_COUNTER_DIALOG_DELETE);
+        break;
+    case GUI_COUNTER_ACTION_ADD:
+        gui_counter_add();
+        break;
+    default:
+        break;
+    }
+}
+
+/**
+ * @brief Append "Counter N" with the lowest unused N, select it and offer to rename it.
+ */
+static void gui_counter_add(void)
+{
+    char name[GUI_COUNTER_NAME_MAX + 1];
+
+    // With at most GUI_COUNTER_MAX - 1 counters, one of 1..GUI_COUNTER_MAX is free
+    for (unsigned n = 1; n <= GUI_COUNTER_MAX; n++) {
+        snprintf(name, sizeof(name), GUI_NEW_COUNTER_NAME, n);
+        bool used = false;
+        for (size_t i = 0; i < s_count && !used; i++) {
+            used = strcmp(s_list[i].name, name) == 0;
+        }
+        if (!used) {
+            break;
+        }
+    }
+
+    uint8_t id = 0;
+    if (s_store == NULL || s_store->add == NULL || !s_store->add(name, &id)) {
+        return;
+    }
+
+    // The new counter is the last one of the list
+    s_selected = s_count;
+    gui_counter_reload();
+    gui_counter_open_dialog(GUI_COUNTER_DIALOG_RENAME);
+}
+
+static void gui_counter_open_dialog(gui_counter_dialog_t dialog)
+{
+    s_pending_dialog = dialog;
+    lv_async_call(gui_counter_dialog_async_cb, NULL);
+}
+
+static void gui_counter_dialog_async_cb(void *user_data)
+{
+    (void)user_data;
+
+    gui_counter_dialog_t dialog = s_pending_dialog;
+    s_pending_dialog = GUI_COUNTER_DIALOG_NONE;
+    if (s_content == NULL || s_selected >= s_count) {
+        return;
+    }
+
+    const char *name = s_list[s_selected].name;
+    char text[GUI_COUNTER_TEXT_MAX];
+
+    switch (dialog) {
+    case GUI_COUNTER_DIALOG_RENAME:
+        gui_text_input_show("Counter name", name, GUI_COUNTER_NAME_MAX, gui_counter_renamed_cb, NULL);
+        break;
+    case GUI_COUNTER_DIALOG_RESET:
+        snprintf(text, sizeof(text), "Reset \"%s\" to 0?", name);
+        gui_confirm_dialog_show(text, gui_counter_reset_confirmed_cb, NULL);
+        break;
+    case GUI_COUNTER_DIALOG_DELETE:
+        snprintf(text, sizeof(text), "Delete \"%s\"?", name);
+        gui_confirm_dialog_show(text, gui_counter_delete_confirmed_cb, NULL);
+        break;
+    case GUI_COUNTER_DIALOG_NONE:
+        break;
+    }
+}
+
+static void gui_counter_renamed_cb(const char *text, void *user_data)
+{
+    (void)user_data;
+    if (s_selected < s_count && s_store->rename != NULL) {
+        s_store->rename(s_list[s_selected].id, text);
+    }
+    gui_counter_reload();
+}
+
+static void gui_counter_reset_confirmed_cb(void *user_data)
+{
+    (void)user_data;
+    if (s_selected < s_count) {
+        gui_counter_set_value(s_list[s_selected].id, 0);
+    }
+}
+
+static void gui_counter_delete_confirmed_cb(void *user_data)
+{
+    (void)user_data;
+    if (s_selected < s_count && s_store->remove != NULL) {
+        s_store->remove(s_list[s_selected].id);
+    }
+    // The card to the right moves into the deleted one's place and stays selected
+    gui_counter_reload();
 }

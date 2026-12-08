@@ -1,6 +1,6 @@
 /************************************************************
  * @file    settings_app.c
- * @brief   Settings app: date and time, display, battery details and the counter list
+ * @brief   Settings app: date and time, display and battery details
  * @author  dg
  * @date    08 Dec 2026
  ************************************************************/
@@ -11,17 +11,12 @@
 #include "settings_app.h"
 #include <stdio.h>
 #include <string.h>
-#include "action_dialog.h"
 #include "battery_subjects.h"
 #include "clock_widget.h"
-#include "confirm_dialog.h"
-#include "counter_app.h"
 #include "gui_theme.h"
 #include "idle.h"
-#include "modal.h"
 #include "option_row.h"
 #include "set_time_dialog.h"
-#include "text_input_dialog.h"
 
 /************************************
  *     Private Macros / Defines    *
@@ -29,8 +24,7 @@
 #define GUI_SETTINGS_ITEM_PAD_HOR 8
 #define GUI_SETTINGS_ITEM_RADIUS 4
 #define GUI_SETTINGS_BATTERY_PERIOD_MS 1000
-#define GUI_SETTINGS_NEW_COUNTER_NAME "Counter %u"
-#define GUI_SETTINGS_TEXT_MAX 48 /* dialog questions and battery values */
+#define GUI_SETTINGS_TEXT_MAX 48 /* battery values */
 #define GUI_SETTINGS_NO_VALUE "--"
 #define GUI_SETTINGS_MINUTES_PER_HOUR 60
 #define GUI_SETTINGS_MV_PER_V 1000
@@ -44,7 +38,6 @@ typedef enum {
     GUI_SETTINGS_PAGE_ROOT,
     GUI_SETTINGS_PAGE_DISPLAY,
     GUI_SETTINGS_PAGE_BATTERY,
-    GUI_SETTINGS_PAGE_COUNTERS,
 } gui_settings_page_t;
 
 /** Entries of the root page, in display order. */
@@ -52,25 +45,8 @@ typedef enum {
     GUI_SETTINGS_ROOT_DATE_TIME,
     GUI_SETTINGS_ROOT_DISPLAY,
     GUI_SETTINGS_ROOT_BATTERY,
-    GUI_SETTINGS_ROOT_COUNTERS,
     GUI_SETTINGS_ROOT_COUNT,
 } gui_settings_root_item_t;
-
-/** Actions of the counter action dialog, in button order. */
-typedef enum {
-    GUI_SETTINGS_ACTION_RENAME,
-    GUI_SETTINGS_ACTION_RESET,
-    GUI_SETTINGS_ACTION_DELETE,
-    GUI_SETTINGS_ACTION_COUNT,
-} gui_settings_action_t;
-
-/** Dialog to open once the previous one is gone. */
-typedef enum {
-    GUI_SETTINGS_DIALOG_NONE,
-    GUI_SETTINGS_DIALOG_RENAME,
-    GUI_SETTINGS_DIALOG_RESET,
-    GUI_SETTINGS_DIALOG_DELETE,
-} gui_settings_dialog_t;
 
 /** Values on the battery page, in grid order (two per row). */
 typedef enum {
@@ -118,12 +94,9 @@ static void gui_settings_focus_index(size_t index);
 static void gui_settings_build_root(void);
 static void gui_settings_build_display(void);
 static void gui_settings_build_battery(void);
-static void gui_settings_build_counters(void);
 static void gui_settings_refresh_battery(void);
 static void gui_settings_set_label(lv_obj_t *label, const char *text);
 static void gui_settings_root_clicked_cb(lv_event_t *e);
-static void gui_settings_counter_clicked_cb(lv_event_t *e);
-static void gui_settings_add_clicked_cb(lv_event_t *e);
 static void gui_settings_item_key_cb(lv_event_t *e);
 static void gui_settings_item_focused_cb(lv_event_t *e);
 static void gui_settings_back_key_cb(lv_event_t *e);
@@ -132,13 +105,6 @@ static void gui_settings_dim_cb(int32_t value, void *user_data);
 static void gui_settings_off_cb(int32_t value, void *user_data);
 static void gui_settings_battery_timer_cb(lv_timer_t *timer);
 static void gui_settings_time_saved_cb(void *user_data);
-static void gui_settings_counter_action_cb(size_t index, void *user_data);
-static void gui_settings_open_dialog(gui_settings_dialog_t dialog);
-static void gui_settings_dialog_async_cb(void *user_data);
-static void gui_settings_renamed_cb(const char *text, void *user_data);
-static void gui_settings_reset_confirmed_cb(void *user_data);
-static void gui_settings_delete_confirmed_cb(void *user_data);
-static void gui_settings_counters_changed(size_t focus);
 
 /*****************************
  *     Private Variables     *
@@ -148,7 +114,6 @@ static const gui_settings_root_entry_t s_root_entries[GUI_SETTINGS_ROOT_COUNT] =
     [GUI_SETTINGS_ROOT_DATE_TIME] = { LV_SYMBOL_EDIT "  Date & time", GUI_SETTINGS_PAGE_ROOT },
     [GUI_SETTINGS_ROOT_DISPLAY]   = { LV_SYMBOL_IMAGE "  Display", GUI_SETTINGS_PAGE_DISPLAY },
     [GUI_SETTINGS_ROOT_BATTERY]   = { LV_SYMBOL_BATTERY_FULL "  Battery", GUI_SETTINGS_PAGE_BATTERY },
-    [GUI_SETTINGS_ROOT_COUNTERS]  = { LV_SYMBOL_LIST "  Counters", GUI_SETTINGS_PAGE_COUNTERS },
 };
 
 static const gui_app_t s_app = {
@@ -165,7 +130,6 @@ static const char *const s_page_titles[] = {
     [GUI_SETTINGS_PAGE_ROOT]     = "Settings",
     [GUI_SETTINGS_PAGE_DISPLAY]  = "Settings  " LV_SYMBOL_RIGHT "  Display",
     [GUI_SETTINGS_PAGE_BATTERY]  = "Settings  " LV_SYMBOL_RIGHT "  Battery",
-    [GUI_SETTINGS_PAGE_COUNTERS] = "Settings  " LV_SYMBOL_RIGHT "  Counters",
 };
 
 static const gui_option_t s_brightness_options[] = {
@@ -192,12 +156,6 @@ static const char *const s_battery_names[GUI_BATTERY_FIELD_COUNT] = {
     [GUI_BATTERY_FIELD_TIME]        = "Time left",
 };
 
-static const char *const s_counter_actions[GUI_SETTINGS_ACTION_COUNT] = {
-    [GUI_SETTINGS_ACTION_RENAME] = "Rename",
-    [GUI_SETTINGS_ACTION_RESET]  = "Reset",
-    [GUI_SETTINGS_ACTION_DELETE] = "Delete",
-};
-
 static const gui_clock_service_t *s_clock = NULL;
 static lv_obj_t *s_content = NULL;     /**< Holds the current page; NULL while the app is not shown. */
 static lv_group_t *s_group = NULL;
@@ -206,12 +164,6 @@ static gui_settings_request_t s_request;
 static lv_timer_t *s_battery_timer = NULL;
 static lv_obj_t *s_battery_names_labels[GUI_BATTERY_FIELD_COUNT];
 static lv_obj_t *s_battery_values[GUI_BATTERY_FIELD_COUNT];
-
-/** Counter list as shown on the counters page. */
-static gui_counter_info_t s_counters[GUI_COUNTER_MAX];
-static size_t s_counter_count = 0;
-static size_t s_selected = 0; /**< Index into s_counters of the counter the dialogs act on. */
-static gui_settings_dialog_t s_pending_dialog = GUI_SETTINGS_DIALOG_NONE;
 
 /** List entry styles, shared by all entries: local styles would cost LVGL heap per entry. */
 static lv_style_t s_item_style;
@@ -247,9 +199,7 @@ static void gui_settings_create(lv_obj_t *content, lv_group_t *group)
 static void gui_settings_destroy(void)
 {
     lv_async_call_cancel(gui_settings_page_async_cb, NULL);
-    lv_async_call_cancel(gui_settings_dialog_async_cb, NULL);
     s_request.pending = false;
-    s_pending_dialog = GUI_SETTINGS_DIALOG_NONE;
     if (s_battery_timer != NULL) {
         lv_timer_delete(s_battery_timer);
         s_battery_timer = NULL;
@@ -310,9 +260,6 @@ static void gui_settings_show_page(gui_settings_page_t page, size_t focus)
     case GUI_SETTINGS_PAGE_BATTERY:
         gui_settings_build_battery();
         break;
-    case GUI_SETTINGS_PAGE_COUNTERS:
-        gui_settings_build_counters();
-        break;
     }
 
     gui_settings_focus_index(focus);
@@ -333,9 +280,6 @@ static void gui_settings_back(void)
         break;
     case GUI_SETTINGS_PAGE_BATTERY:
         gui_settings_request_page(GUI_SETTINGS_PAGE_ROOT, GUI_SETTINGS_ROOT_BATTERY);
-        break;
-    case GUI_SETTINGS_PAGE_COUNTERS:
-        gui_settings_request_page(GUI_SETTINGS_PAGE_ROOT, GUI_SETTINGS_ROOT_COUNTERS);
         break;
     }
 }
@@ -531,31 +475,6 @@ static void gui_settings_build_battery(void)
 }
 
 /**
- * @brief Counters page: one entry per counter with its value, then "+ Add counter".
- */
-static void gui_settings_build_counters(void)
-{
-    const gui_counter_store_t *store = gui_counter_get_store();
-    s_counter_count = store->list != NULL ? store->list(s_counters, GUI_COUNTER_MAX) : 0;
-
-    lv_obj_t *list = gui_settings_create_list();
-    for (size_t i = 0; i < s_counter_count; i++) {
-        int32_t value = 0;
-        gui_counter_get_value(s_counters[i].id, &value);
-
-        char value_text[12];
-        snprintf(value_text, sizeof(value_text), "%" LV_PRId32, value);
-        gui_settings_add_item(list, s_counters[i].name, value_text, gui_settings_counter_clicked_cb, i);
-    }
-
-    if (s_counter_count < GUI_COUNTER_MAX && store->add != NULL) {
-        gui_settings_add_item(list, LV_SYMBOL_PLUS "  Add counter", NULL, gui_settings_add_clicked_cb, 0);
-    } else {
-        gui_settings_add_item(list, LV_SYMBOL_PLUS "  Add counter (max. 8)", NULL, NULL, 0);
-    }
-}
-
-/**
  * @brief Fill the battery page from the latest measurement.
  */
 static void gui_settings_refresh_battery(void)
@@ -650,56 +569,6 @@ static void gui_settings_root_clicked_cb(lv_event_t *e)
 }
 
 /**
- * @brief Enter on a counter: ask what to do with it.
- */
-static void gui_settings_counter_clicked_cb(lv_event_t *e)
-{
-    size_t index = (size_t)(uintptr_t)lv_event_get_user_data(e);
-    if (index >= s_counter_count) {
-        return;
-    }
-
-    s_selected = index;
-    gui_action_dialog_show(s_counters[index].name, s_counter_actions, GUI_SETTINGS_ACTION_COUNT,
-                           gui_settings_counter_action_cb, NULL);
-}
-
-/**
- * @brief Enter on "+ Add counter": append "Counter N" with the lowest unused N, then rename it.
- */
-static void gui_settings_add_clicked_cb(lv_event_t *e)
-{
-    (void)e;
-
-    const gui_counter_store_t *store = gui_counter_get_store();
-    char name[GUI_COUNTER_NAME_MAX + 1];
-
-    // With at most GUI_COUNTER_MAX - 1 counters, one of 1..GUI_COUNTER_MAX is free
-    for (unsigned n = 1; n <= GUI_COUNTER_MAX; n++) {
-        snprintf(name, sizeof(name), GUI_SETTINGS_NEW_COUNTER_NAME, n);
-        bool used = false;
-        for (size_t i = 0; i < s_counter_count && !used; i++) {
-            used = strcmp(s_counters[i].name, name) == 0;
-        }
-        if (!used) {
-            break;
-        }
-    }
-
-    uint8_t id = 0;
-    if (store->add == NULL || !store->add(name, &id)) {
-        return;
-    }
-
-    // The new counter is the last one of the list
-    gui_settings_counters_changed(s_counter_count);
-    s_selected = s_counter_count; // index once the page is rebuilt from the store
-    s_counters[s_selected].id = id;
-    strcpy(s_counters[s_selected].name, name);
-    gui_settings_open_dialog(GUI_SETTINGS_DIALOG_RENAME);
-}
-
-/**
  * @brief Up/Down move between the entries, Esc goes back.
  */
 static void gui_settings_item_key_cb(lv_event_t *e)
@@ -774,108 +643,4 @@ static void gui_settings_time_saved_cb(void *user_data)
 {
     (void)user_data;
     gui_clock_widget_refresh();
-}
-
-/**
- * @brief An action was chosen for the selected counter. The action dialog is closed but its box
- *        is deleted asynchronously, so the next dialog is opened asynchronously too.
- */
-static void gui_settings_counter_action_cb(size_t index, void *user_data)
-{
-    (void)user_data;
-
-    switch ((gui_settings_action_t)index) {
-    case GUI_SETTINGS_ACTION_RENAME:
-        gui_settings_open_dialog(GUI_SETTINGS_DIALOG_RENAME);
-        break;
-    case GUI_SETTINGS_ACTION_RESET:
-        gui_settings_open_dialog(GUI_SETTINGS_DIALOG_RESET);
-        break;
-    case GUI_SETTINGS_ACTION_DELETE:
-        gui_settings_open_dialog(GUI_SETTINGS_DIALOG_DELETE);
-        break;
-    default:
-        break;
-    }
-}
-
-static void gui_settings_open_dialog(gui_settings_dialog_t dialog)
-{
-    s_pending_dialog = dialog;
-    lv_async_call(gui_settings_dialog_async_cb, NULL);
-}
-
-static void gui_settings_dialog_async_cb(void *user_data)
-{
-    (void)user_data;
-
-    gui_settings_dialog_t dialog = s_pending_dialog;
-    s_pending_dialog = GUI_SETTINGS_DIALOG_NONE;
-    if (s_content == NULL || s_selected >= GUI_COUNTER_MAX) {
-        return;
-    }
-
-    const char *name = s_counters[s_selected].name;
-    char text[GUI_SETTINGS_TEXT_MAX];
-
-    switch (dialog) {
-    case GUI_SETTINGS_DIALOG_RENAME:
-        gui_text_input_show("Counter name", name, GUI_COUNTER_NAME_MAX, gui_settings_renamed_cb, NULL);
-        break;
-    case GUI_SETTINGS_DIALOG_RESET:
-        snprintf(text, sizeof(text), "Reset \"%s\" to 0?", name);
-        gui_confirm_dialog_show(text, gui_settings_reset_confirmed_cb, NULL);
-        break;
-    case GUI_SETTINGS_DIALOG_DELETE:
-        snprintf(text, sizeof(text), "Delete \"%s\"?", name);
-        gui_confirm_dialog_show(text, gui_settings_delete_confirmed_cb, NULL);
-        break;
-    case GUI_SETTINGS_DIALOG_NONE:
-        break;
-    }
-}
-
-static void gui_settings_renamed_cb(const char *text, void *user_data)
-{
-    (void)user_data;
-    const gui_counter_store_t *store = gui_counter_get_store();
-    if (store->rename != NULL) {
-        store->rename(s_counters[s_selected].id, text);
-    }
-    gui_settings_counters_changed(s_selected);
-}
-
-static void gui_settings_reset_confirmed_cb(void *user_data)
-{
-    (void)user_data;
-    uint8_t id = s_counters[s_selected].id;
-    const gui_counter_store_t *store = gui_counter_get_store();
-
-    // Normally the card's value is set (and saved by it); a counter without a card is saved directly
-    if (!gui_counter_set_value(id, 0) && store->save != NULL) {
-        store->save(id, 0);
-    }
-    gui_settings_counters_changed(s_selected);
-}
-
-static void gui_settings_delete_confirmed_cb(void *user_data)
-{
-    (void)user_data;
-    const gui_counter_store_t *store = gui_counter_get_store();
-    if (store->remove != NULL) {
-        store->remove(s_counters[s_selected].id);
-    }
-    // The entry below moves up into the deleted one's place
-    gui_settings_counters_changed(s_selected);
-}
-
-/**
- * @brief The counter list or a value changed: update the counter app's list right away (so
- *        values stay attached to the right counters) and rebuild the counters page.
- * @param focus Index of the entry to focus on the rebuilt page.
- */
-static void gui_settings_counters_changed(size_t focus)
-{
-    gui_counter_reload();
-    gui_settings_request_page(GUI_SETTINGS_PAGE_COUNTERS, focus);
 }
