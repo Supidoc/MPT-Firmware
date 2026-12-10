@@ -1,7 +1,7 @@
 /************************************************************
  * @file    counter_history_view.c
- * @brief   History view of the counter app: a bar chart of a counter's counts per minute, hour,
- *          day or month, shown in the app's content area
+ * @brief   History view of the counter app: a line chart of a counter's value at the end of each
+ *          minute, hour, day or month, shown in the app's content area
  * @author  dg
  * @date    08 Dec 2026
  ************************************************************/
@@ -10,10 +10,12 @@
  *     Includes    *
  ********************/
 #include "counter_history_view.h"
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
 #include "action_dialog.h"
+#include "counter_app.h"
 #include "confirm_dialog.h"
 #include "gui_theme.h"
 #include "shell.h"
@@ -26,7 +28,8 @@
 #define GUI_HISTORY_TEXT_MAX 48   /* confirmation question */
 #define GUI_HISTORY_LABEL_MAX 12  /* x-axis labels: one per month in the Year range */
 #define GUI_HISTORY_LABEL_LEN 24  /* "23:45", "28.11.", room for any int */
-#define GUI_HISTORY_STATS_LEN 40
+#define GUI_HISTORY_STATS_LEN 48
+#define GUI_HISTORY_LINE_WIDTH 2
 #define GUI_HISTORY_REFRESH_MARGIN_MS 500 /* refresh just after the minute changed */
 #define GUI_HISTORY_MONTH_LABEL_STEP 7    /* Month range: a date every week, ending today */
 #define GUI_HISTORY_HOUR_LABEL_STEP 15    /* Hour range: a time every quarter hour */
@@ -45,7 +48,6 @@
 typedef struct {
     const char *name;  /**< Selector entry. */
     const char *span;  /**< Text above the chart. */
-    uint8_t bar_gap;   /**< Gap between the bars in pixels. */
 } gui_history_range_info_t;
 
 /*****************************************
@@ -56,7 +58,7 @@ static void gui_history_create_selector(lv_obj_t *parent);
 static void gui_history_set_title(void);
 static bool gui_history_title_fits(const char *title);
 static void gui_history_refresh(bool force);
-static void gui_history_update_labels(size_t count, int32_t bar_gap);
+static void gui_history_update_labels(size_t count);
 static bool gui_history_label_text(size_t index, size_t count, char *text);
 static void gui_history_set_label_text(lv_obj_t *label, const char *text);
 static void gui_history_key_cb(lv_event_t *e);
@@ -71,11 +73,11 @@ static void gui_history_clear_confirmed_cb(void *user_data);
  *     Private Variables     *
  *****************************/
 static const gui_history_range_info_t s_ranges[GUI_HISTORY_RANGE_COUNT] = {
-    [GUI_HISTORY_RANGE_HOUR]  = { "Hour", "Last 60 minutes", 1 },
-    [GUI_HISTORY_RANGE_DAY]   = { "Day", "Last 24 hours", 4 },
-    [GUI_HISTORY_RANGE_WEEK]  = { "Week", "Last 7 days", 16 },
-    [GUI_HISTORY_RANGE_MONTH] = { "Month", "Last 30 days", 4 },
-    [GUI_HISTORY_RANGE_YEAR]  = { "Year", "Last 12 months", 10 },
+    [GUI_HISTORY_RANGE_HOUR]  = { "Hour", "Last 60 minutes" },
+    [GUI_HISTORY_RANGE_DAY]   = { "Day", "Last 24 hours" },
+    [GUI_HISTORY_RANGE_WEEK]  = { "Week", "Last 7 days" },
+    [GUI_HISTORY_RANGE_MONTH] = { "Month", "Last 30 days" },
+    [GUI_HISTORY_RANGE_YEAR]  = { "Year", "Last 12 months" },
 };
 
 static const char *const s_weekdays[] = { "Su", "Mo", "Tu", "We", "Th", "Fr", "Sa" };
@@ -151,13 +153,18 @@ void gui_counter_history_show(lv_obj_t *content, lv_group_t *group, const gui_hi
     lv_label_set_text_static(s_stats_label, "");
     lv_obj_align(s_stats_label, LV_ALIGN_TOP_RIGHT, -GUI_PANEL_PADDING, GUI_HISTORY_HEADER_Y);
 
-    // Without theme styles: no background, border, padding or division lines, square bars
+    // Without theme styles: no background, border or division lines. A plain line without point
+    // markers; the vertical padding keeps the line whole at the lowest and highest value.
     s_chart = lv_chart_create(s_page);
     lv_obj_remove_style_all(s_chart);
     lv_obj_set_size(s_chart, GUI_HISTORY_CHART_WIDTH, GUI_HISTORY_CHART_HEIGHT);
     lv_obj_set_pos(s_chart, GUI_PANEL_PADDING, GUI_HISTORY_CHART_Y);
     lv_obj_set_scrollable(s_chart, false);
-    lv_chart_set_type(s_chart, LV_CHART_TYPE_BAR);
+    lv_obj_set_style_pad_ver(s_chart, GUI_HISTORY_LINE_WIDTH, 0);
+    lv_obj_set_style_line_width(s_chart, GUI_HISTORY_LINE_WIDTH, LV_PART_ITEMS);
+    lv_obj_set_style_line_rounded(s_chart, true, LV_PART_ITEMS);
+    lv_obj_set_style_size(s_chart, 0, 0, LV_PART_INDICATOR);
+    lv_chart_set_type(s_chart, LV_CHART_TYPE_LINE);
     lv_chart_set_div_line_count(s_chart, 0, 0);
     // Values are written in place (see gui_history_refresh()), oldest first
     lv_chart_set_update_mode(s_chart, LV_CHART_UPDATE_MODE_CIRCULAR);
@@ -246,7 +253,7 @@ static void gui_history_init_styles(void)
     lv_style_init(&s_secondary_style);
     lv_style_set_text_color(&s_secondary_style, lv_color_hex(GUI_COLOR_SECONDARY_TEXT));
 
-    // Fixed width, centered under its bar: the position needs no text measuring
+    // Fixed width, centered under its point: the position needs no text measuring
     lv_style_init(&s_axis_label_style);
     lv_style_set_text_color(&s_axis_label_style, lv_color_hex(GUI_COLOR_SECONDARY_TEXT));
     lv_style_set_width(&s_axis_label_style, GUI_HISTORY_LABEL_WIDTH);
@@ -333,26 +340,37 @@ static void gui_history_refresh(bool force)
     s_shown_count = count;
     s_first_start = first_start;
 
-    int32_t total = 0;
+    // The history holds the net change per bucket: walk back from the current value to the value
+    // at the end of every bucket. Before the history began the value looks unchanged.
+    int32_t value = 0;
+    (void)gui_counter_get_value(s_list[s_index].id, &value);
+    int32_t min = INT32_MAX;
     int32_t max = 0;
-    for (size_t i = 0; i < count; i++) {
-        total += values[i];
-        max = LV_MAX(max, values[i]);
+    for (size_t i = count; i > 0; i--) {
+        int32_t delta = values[i - 1];
+        values[i - 1] = LV_MAX(value, 0);
+        value -= delta;
+        min = LV_MIN(min, values[i - 1]);
+        max = LV_MAX(max, values[i - 1]);
     }
+    if (count == 0) {
+        min = 0;
+    }
+    int32_t change = count > 0 ? values[count - 1] - LV_MAX(value, 0) : 0;
 
-    // The chart needs at least one point; a net decrease is drawn as an empty bar
-    int32_t bar_gap = s_ranges[s_range].bar_gap;
-    lv_obj_set_style_pad_column(s_chart, bar_gap, 0);
+    // A flat line is drawn in the middle, at 0 at the bottom
+    int32_t low = min < max ? min : LV_MAX(min - 1, 0);
+    int32_t high = min < max ? max : max + 1;
     lv_chart_set_point_count(s_chart, (uint32_t)LV_MAX(count, (size_t)1));
-    lv_chart_set_axis_range(s_chart, LV_CHART_AXIS_PRIMARY_Y, 0, LV_MAX(max, 1));
+    lv_chart_set_axis_range(s_chart, LV_CHART_AXIS_PRIMARY_Y, low, high);
     int32_t *points = lv_chart_get_series_y_array(s_chart, s_series);
     for (size_t i = 0; i < LV_MAX(count, (size_t)1); i++) {
-        points[i] = i < count ? LV_MAX(values[i], 0) : 0;
+        points[i] = i < count ? values[i] : LV_CHART_POINT_NONE;
     }
     lv_chart_refresh(s_chart);
 
     char stats[GUI_HISTORY_STATS_LEN];
-    snprintf(stats, sizeof(stats), "Total %ld   Max %ld", (long)total, (long)max);
+    snprintf(stats, sizeof(stats), "%+ld   Min %ld   Max %ld", (long)change, (long)min, (long)max);
     gui_history_set_label_text(s_stats_label, stats);
     if (force) {
         lv_label_set_text_static(s_span_label, s_ranges[s_range].span);
@@ -360,18 +378,17 @@ static void gui_history_refresh(bool force)
             lv_obj_set_state(s_selector[i], LV_STATE_CHECKED, i == (size_t)s_range);
         }
     }
-    gui_history_update_labels(count, bar_gap);
+    gui_history_update_labels(count);
 }
 
 /**
- * @brief Place the x-axis labels under their bars (same geometry as the chart's bar drawing)
- *        and hide the unused ones. Labels that did not change are not touched.
+ * @brief Place the x-axis labels under their points (the chart spreads the points over its whole
+ *        width) and hide the unused ones. Labels that did not change are not touched.
  */
-static void gui_history_update_labels(size_t count, int32_t bar_gap)
+static void gui_history_update_labels(size_t count)
 {
     size_t used = 0;
-    int32_t width = GUI_HISTORY_CHART_WIDTH;
-    int32_t bar_width = count > 0 ? (width - ((int32_t)count - 1) * bar_gap) / (int32_t)count : width;
+    int32_t width = GUI_HISTORY_CHART_WIDTH - 1;
 
     for (size_t i = 0; i < count && used < GUI_HISTORY_LABEL_MAX; i++) {
         char text[GUI_HISTORY_LABEL_LEN];
@@ -379,8 +396,8 @@ static void gui_history_update_labels(size_t count, int32_t bar_gap)
             continue;
         }
 
-        int32_t center = count > 1 ? (width - bar_width) * (int32_t)i / ((int32_t)count - 1) : 0;
-        center += GUI_PANEL_PADDING + bar_width / 2;
+        int32_t center = count > 1 ? width * (int32_t)i / ((int32_t)count - 1) : 0;
+        center += GUI_PANEL_PADDING;
         int32_t x = LV_CLAMP(0, center - GUI_HISTORY_LABEL_WIDTH / 2, GUI_SCREEN_WIDTH - GUI_HISTORY_LABEL_WIDTH);
 
         lv_obj_t *label = s_labels[used++];
@@ -394,8 +411,8 @@ static void gui_history_update_labels(size_t count, int32_t bar_gap)
 }
 
 /**
- * @brief Text of the x-axis label under a bar.
- * @return false if the bar gets no label.
+ * @brief Text of the x-axis label under a point.
+ * @return false if the point gets no label.
  */
 static bool gui_history_label_text(size_t index, size_t count, char *text)
 {

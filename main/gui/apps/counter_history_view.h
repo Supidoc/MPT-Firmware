@@ -1,6 +1,6 @@
 /************************************************************
  * @file    counter_history_view.h
- * @brief   History view of the counter app: a bar chart of a counter's counts per minute, hour,
+ * @brief   History view of the counter app: a line chart of a counter's value per minute, hour,
  *          day or month, shown in the app's content area
  * @author  dg
  * @date    08 Dec 2026

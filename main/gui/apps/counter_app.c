@@ -106,6 +106,7 @@ static void gui_counter_open_dialog(gui_counter_dialog_t dialog);
 static void gui_counter_dialog_async_cb(void *user_data);
 static void gui_counter_renamed_cb(const char *text, void *user_data);
 static void gui_counter_reset_confirmed_cb(void *user_data);
+static void gui_counter_record(uint8_t id, int32_t change);
 static void gui_counter_delete_confirmed_cb(void *user_data);
 static void gui_counter_clear_history_confirmed_cb(void *user_data);
 static void gui_counter_history_back_cb(size_t index);
@@ -657,10 +658,18 @@ static void gui_counter_step(int32_t delta)
     int32_t before = lv_subject_get_int(subject);
     lv_subject_set_int(subject, before + delta);
 
-    // Only counting by the user goes into the history (not a reset); the value stops at 0
-    int32_t change = lv_subject_get_int(subject) - before;
+    // The value stops at 0
+    gui_counter_record(s_slots[s_selected].id, lv_subject_get_int(subject) - before);
+}
+
+/**
+ * @brief Add a change of a counter's value to its history, which the history view walks back from
+ *        the current value: every change of the value by the user goes in, a reset too.
+ */
+static void gui_counter_record(uint8_t id, int32_t change)
+{
     if (change != 0 && s_history != NULL && s_history->record != NULL) {
-        s_history->record(s_slots[s_selected].id, change);
+        s_history->record(id, change);
     }
 }
 
@@ -828,7 +837,11 @@ static void gui_counter_reset_confirmed_cb(void *user_data)
 {
     (void)user_data;
     if (s_selected < s_count) {
-        gui_counter_set_value(s_list[s_selected].id, 0);
+        uint8_t id = s_list[s_selected].id;
+        int32_t before = 0;
+        if (gui_counter_get_value(id, &before) && gui_counter_set_value(id, 0)) {
+            gui_counter_record(id, -before);
+        }
     }
 }
 
