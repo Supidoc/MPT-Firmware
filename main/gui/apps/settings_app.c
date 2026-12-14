@@ -1,0 +1,738 @@
+/************************************************************
+ * @file    settings_app.c
+ * @brief   Settings app: date and time, display, battery details, help, intro and factory reset
+ * @author  dg
+ * @date    08 Dec 2026
+ ************************************************************/
+
+/********************
+ *     Includes    *
+ ********************/
+#include "settings_app.h"
+#include <stdio.h>
+#include <string.h>
+#include "battery_subjects.h"
+#include "clock_widget.h"
+#include "gui_theme.h"
+#include "idle.h"
+#include "option_row.h"
+#include "set_time_dialog.h"
+#include "confirm_dialog.h"
+#include "intro.h"
+#include "keymap.h"
+
+/************************************
+ *     Private Macros / Defines    *
+ ************************************/
+#define GUI_SETTINGS_ITEM_PAD_HOR 8
+#define GUI_SETTINGS_ITEM_RADIUS 4
+#define GUI_SETTINGS_BATTERY_PERIOD_MS 1000
+#define GUI_SETTINGS_TEXT_MAX 48 /* battery values */
+#define GUI_SETTINGS_NO_VALUE "--"
+#define GUI_SETTINGS_MINUTES_PER_HOUR 60
+#define GUI_SETTINGS_MV_PER_V 1000
+#define GUI_SETTINGS_HELP_KEY_X 208  /* key names, right of the button drawing */
+#define GUI_SETTINGS_HELP_ROLE_X 290 /* what the keys do */
+#define GUI_SETTINGS_HELP_ROW_GAP 2
+
+/***************************
+ *     Private Typedefs     *
+ ***************************/
+
+/** Pages of the settings screen. */
+typedef enum {
+    GUI_SETTINGS_PAGE_ROOT,
+    GUI_SETTINGS_PAGE_DISPLAY,
+    GUI_SETTINGS_PAGE_BATTERY,
+    GUI_SETTINGS_PAGE_HELP,
+} gui_settings_page_t;
+
+/** Entries of the root page, in display order. */
+typedef enum {
+    GUI_SETTINGS_ROOT_DATE_TIME,
+    GUI_SETTINGS_ROOT_DISPLAY,
+    GUI_SETTINGS_ROOT_BATTERY,
+    GUI_SETTINGS_ROOT_HELP,
+    GUI_SETTINGS_ROOT_INTRO,
+    GUI_SETTINGS_ROOT_FACTORY_RESET,
+    GUI_SETTINGS_ROOT_COUNT,
+} gui_settings_root_item_t;
+
+/** Values on the battery page, in grid order (two per row). */
+typedef enum {
+    GUI_BATTERY_FIELD_CHARGE,
+    GUI_BATTERY_FIELD_VOLTAGE,
+    GUI_BATTERY_FIELD_CURRENT,
+    GUI_BATTERY_FIELD_POWER,
+    GUI_BATTERY_FIELD_TEMPERATURE,
+    GUI_BATTERY_FIELD_HEALTH,
+    GUI_BATTERY_FIELD_CAPACITY,
+    GUI_BATTERY_FIELD_TIME,
+    GUI_BATTERY_FIELD_COUNT,
+} gui_battery_field_t;
+
+/**
+ * @brief Root page entry.
+ */
+typedef struct {
+    const char *text;
+    gui_settings_page_t page; /**< Page it opens; GUI_SETTINGS_PAGE_ROOT for entries with an action. */
+} gui_settings_root_entry_t;
+
+/**
+ * @brief Page switch requested from an event, carried out by gui_settings_page_async_cb().
+ */
+typedef struct {
+    bool pending;
+    gui_settings_page_t page;
+    size_t focus;             /**< Index of the entry to focus. */
+} gui_settings_request_t;
+
+/*****************************************
+ *     Private Function Declarations     *
+ *****************************************/
+static void gui_settings_request_page(gui_settings_page_t page, size_t focus);
+static void gui_settings_create(lv_obj_t *content, lv_group_t *group);
+static void gui_settings_destroy(void);
+static void gui_settings_page_async_cb(void *user_data);
+static void gui_settings_show_page(gui_settings_page_t page, size_t focus);
+static void gui_settings_back(void);
+static void gui_settings_init_styles(void);
+static lv_obj_t *gui_settings_create_list(void);
+static lv_obj_t *gui_settings_add_item(lv_obj_t *list, const char *text, const char *value, lv_event_cb_t clicked_cb, uintptr_t index);
+static void gui_settings_focus_index(size_t index);
+static void gui_settings_build_root(void);
+static void gui_settings_build_display(void);
+static void gui_settings_build_battery(void);
+static void gui_settings_refresh_battery(void);
+static void gui_settings_set_label(lv_obj_t *label, const char *text);
+static void gui_settings_root_clicked_cb(lv_event_t *e);
+static void gui_settings_factory_reset_cb(void *user_data);
+static void gui_settings_build_help(void);
+static void gui_settings_item_key_cb(lv_event_t *e);
+static void gui_settings_item_focused_cb(lv_event_t *e);
+static void gui_settings_back_key_cb(lv_event_t *e);
+static void gui_settings_brightness_cb(int32_t value, void *user_data);
+static void gui_settings_dim_cb(int32_t value, void *user_data);
+static void gui_settings_off_cb(int32_t value, void *user_data);
+static void gui_settings_battery_timer_cb(lv_timer_t *timer);
+static void gui_settings_time_saved_cb(void *user_data);
+
+/*****************************
+ *     Private Variables     *
+ *****************************/
+
+static const gui_settings_root_entry_t s_root_entries[GUI_SETTINGS_ROOT_COUNT] = {
+    [GUI_SETTINGS_ROOT_DATE_TIME] = { LV_SYMBOL_EDIT "  Date & time", GUI_SETTINGS_PAGE_ROOT },
+    [GUI_SETTINGS_ROOT_DISPLAY]   = { LV_SYMBOL_IMAGE "  Display", GUI_SETTINGS_PAGE_DISPLAY },
+    [GUI_SETTINGS_ROOT_BATTERY]   = { LV_SYMBOL_BATTERY_FULL "  Battery", GUI_SETTINGS_PAGE_BATTERY },
+    [GUI_SETTINGS_ROOT_HELP]      = { LV_SYMBOL_KEYBOARD "  Help", GUI_SETTINGS_PAGE_HELP },
+    [GUI_SETTINGS_ROOT_INTRO]     = { LV_SYMBOL_PLAY "  Show intro", GUI_SETTINGS_PAGE_ROOT },
+    [GUI_SETTINGS_ROOT_FACTORY_RESET] = { LV_SYMBOL_WARNING "  Factory reset", GUI_SETTINGS_PAGE_ROOT },
+};
+
+static const gui_app_t s_app = {
+    .id = GUI_APP_SETTINGS,
+    .name = "Settings",
+    .icon = LV_SYMBOL_SETTINGS,
+    .in_launcher = true,
+    .create = gui_settings_create,
+    .destroy = gui_settings_destroy,
+    .on_menu = NULL,
+};
+
+static const char *const s_page_titles[] = {
+    [GUI_SETTINGS_PAGE_ROOT]     = "Settings",
+    [GUI_SETTINGS_PAGE_DISPLAY]  = "Settings  " LV_SYMBOL_RIGHT "  Display",
+    [GUI_SETTINGS_PAGE_BATTERY]  = "Settings  " LV_SYMBOL_RIGHT "  Battery",
+    [GUI_SETTINGS_PAGE_HELP]     = "Settings  " LV_SYMBOL_RIGHT "  Help",
+};
+
+static const gui_option_t s_brightness_options[] = {
+    { "10 %", 10 }, { "20 %", 20 }, { "30 %", 30 }, { "40 %", 40 }, { "50 %", 50 },
+    { "60 %", 60 }, { "70 %", 70 }, { "80 %", 80 }, { "90 %", 90 }, { "100 %", 100 },
+};
+
+static const gui_option_t s_dim_options[] = {
+    { "Off", 0 }, { "15 s", 15 }, { "30 s", 30 }, { "1 min", 60 }, { "2 min", 120 }, { "5 min", 300 },
+};
+
+static const gui_option_t s_off_options[] = {
+    { "Off", 0 }, { "1 min", 60 }, { "2 min", 120 }, { "5 min", 300 }, { "10 min", 600 },
+};
+
+static const char *const s_battery_names[GUI_BATTERY_FIELD_COUNT] = {
+    [GUI_BATTERY_FIELD_CHARGE]      = "Charge",
+    [GUI_BATTERY_FIELD_VOLTAGE]     = "Voltage",
+    [GUI_BATTERY_FIELD_CURRENT]     = "Current",
+    [GUI_BATTERY_FIELD_POWER]       = "Power",
+    [GUI_BATTERY_FIELD_TEMPERATURE] = "Temp.",
+    [GUI_BATTERY_FIELD_HEALTH]      = "Health",
+    [GUI_BATTERY_FIELD_CAPACITY]    = "Capacity",
+    [GUI_BATTERY_FIELD_TIME]        = "Time left",
+};
+
+static const gui_clock_service_t *s_clock = NULL;
+static const gui_system_service_t *s_system = NULL;
+static lv_obj_t *s_content = NULL;     /**< Holds the current page; NULL while the app is not shown. */
+static lv_group_t *s_group = NULL;
+static gui_settings_page_t s_page = GUI_SETTINGS_PAGE_ROOT;
+static gui_settings_request_t s_request;
+static lv_timer_t *s_battery_timer = NULL;
+static lv_obj_t *s_battery_names_labels[GUI_BATTERY_FIELD_COUNT];
+static lv_obj_t *s_battery_values[GUI_BATTERY_FIELD_COUNT];
+
+/** List entry styles, shared by all entries: local styles would cost LVGL heap per entry. */
+static lv_style_t s_item_style;
+static lv_style_t s_item_focused_style;
+static lv_style_t s_item_disabled_style;
+static bool s_styles_ready = false;
+
+/*******************************************
+ *     Public Function Implementations     *
+ *******************************************/
+
+void gui_settings_init(const gui_clock_service_t *clock, const gui_system_service_t *system)
+{
+    s_clock = clock;
+    s_system = system;
+}
+
+const gui_app_t *gui_settings_app(void)
+{
+    return &s_app;
+}
+
+/********************************************
+ *     Private Function Implementations     *
+ ********************************************/
+
+static void gui_settings_create(lv_obj_t *content, lv_group_t *group)
+{
+    s_content = content;
+    s_group = group;
+    gui_settings_show_page(GUI_SETTINGS_PAGE_ROOT, 0);
+}
+
+static void gui_settings_destroy(void)
+{
+    lv_async_call_cancel(gui_settings_page_async_cb, NULL);
+    s_request.pending = false;
+    if (s_battery_timer != NULL) {
+        lv_timer_delete(s_battery_timer);
+        s_battery_timer = NULL;
+    }
+    s_content = NULL;
+    s_group = NULL;
+}
+
+/**
+ * @brief Show a page once the current event is processed: its widgets, possibly the focused one,
+ *        are deleted, which must not happen while LVGL is still delivering the key to them.
+ */
+static void gui_settings_request_page(gui_settings_page_t page, size_t focus)
+{
+    s_request.page = page;
+    s_request.focus = focus;
+    if (!s_request.pending) {
+        s_request.pending = true;
+        lv_async_call(gui_settings_page_async_cb, NULL);
+    }
+}
+
+static void gui_settings_page_async_cb(void *user_data)
+{
+    (void)user_data;
+
+    if (s_content == NULL || !s_request.pending) {
+        return;
+    }
+    s_request.pending = false;
+    gui_settings_show_page(s_request.page, s_request.focus);
+}
+
+/**
+ * @brief Replace the content with a page and focus its entry at index focus (clamped).
+ */
+static void gui_settings_show_page(gui_settings_page_t page, size_t focus)
+{
+    if (s_battery_timer != NULL) {
+        lv_timer_delete(s_battery_timer);
+        s_battery_timer = NULL;
+    }
+
+    // Emptying the group first keeps the deletion from moving the focus through every widget
+    lv_group_remove_all_objs(s_group);
+    lv_obj_clean(s_content);
+
+    s_page = page;
+    gui_shell_set_title(s_page_titles[page]);
+
+    switch (page) {
+    case GUI_SETTINGS_PAGE_ROOT:
+        gui_settings_build_root();
+        break;
+    case GUI_SETTINGS_PAGE_DISPLAY:
+        gui_settings_build_display();
+        break;
+    case GUI_SETTINGS_PAGE_BATTERY:
+        gui_settings_build_battery();
+        break;
+    case GUI_SETTINGS_PAGE_HELP:
+        gui_settings_build_help();
+        break;
+    }
+
+    gui_settings_focus_index(focus);
+}
+
+/**
+ * @brief B: from a page back to the root page (on the entry that opened it), from the root
+ *        page home.
+ */
+static void gui_settings_back(void)
+{
+    switch (s_page) {
+    case GUI_SETTINGS_PAGE_ROOT:
+        gui_shell_home();
+        break;
+    case GUI_SETTINGS_PAGE_DISPLAY:
+        gui_settings_request_page(GUI_SETTINGS_PAGE_ROOT, GUI_SETTINGS_ROOT_DISPLAY);
+        break;
+    case GUI_SETTINGS_PAGE_BATTERY:
+        gui_settings_request_page(GUI_SETTINGS_PAGE_ROOT, GUI_SETTINGS_ROOT_BATTERY);
+        break;
+    case GUI_SETTINGS_PAGE_HELP:
+        gui_settings_request_page(GUI_SETTINGS_PAGE_ROOT, GUI_SETTINGS_ROOT_HELP);
+        break;
+    }
+}
+
+static void gui_settings_init_styles(void)
+{
+    if (s_styles_ready) {
+        return;
+    }
+
+    lv_style_init(&s_item_style);
+    lv_style_set_width(&s_item_style, LV_PCT(100));
+    lv_style_set_height(&s_item_style, GUI_SETTINGS_ITEM_HEIGHT);
+    lv_style_set_pad_hor(&s_item_style, GUI_SETTINGS_ITEM_PAD_HOR);
+    lv_style_set_radius(&s_item_style, GUI_SETTINGS_ITEM_RADIUS);
+    lv_style_set_bg_color(&s_item_style, lv_color_hex(GUI_COLOR_FOCUS));
+
+    lv_style_init(&s_item_focused_style);
+    lv_style_set_bg_opa(&s_item_focused_style, LV_OPA_COVER);
+
+    lv_style_init(&s_item_disabled_style);
+    lv_style_set_text_color(&s_item_disabled_style, lv_color_hex(GUI_COLOR_SECONDARY_TEXT));
+
+    s_styles_ready = true;
+}
+
+/**
+ * @brief Create a vertically scrolling list filling the content area. Without theme styles, so
+ *        neither the list nor its scrollbar has transitions that would redraw it repeatedly.
+ */
+static lv_obj_t *gui_settings_create_list(void)
+{
+    lv_obj_t *list = lv_obj_create(s_content);
+    lv_obj_remove_style_all(list);
+    lv_obj_set_size(list, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_pad_all(list, GUI_SETTINGS_PAD, 0);
+    lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_scroll_dir(list, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_set_style_width(list, GUI_SETTINGS_SCROLLBAR_WIDTH, LV_PART_SCROLLBAR);
+    lv_obj_set_style_pad_right(list, 0, LV_PART_SCROLLBAR);
+    lv_obj_set_style_bg_color(list, lv_color_hex(GUI_COLOR_SECONDARY_TEXT), LV_PART_SCROLLBAR);
+    lv_obj_set_style_bg_opa(list, LV_OPA_COVER, LV_PART_SCROLLBAR);
+    return list;
+}
+
+/**
+ * @brief Add a focusable list entry: text on the left, an optional value on the right.
+ * @param list       List from gui_settings_create_list().
+ * @param text       Entry text; copied.
+ * @param value      Text on the right; copied; may be NULL.
+ * @param clicked_cb Called on Enter with index as user data; NULL for a disabled entry, which
+ *                   is not added to the focus group.
+ * @param index      User data for clicked_cb.
+ */
+static lv_obj_t *gui_settings_add_item(lv_obj_t *list, const char *text, const char *value, lv_event_cb_t clicked_cb, uintptr_t index)
+{
+    gui_settings_init_styles();
+
+    lv_obj_t *item = lv_obj_create(list);
+    lv_obj_remove_style_all(item);
+    lv_obj_add_style(item, &s_item_style, 0);
+    lv_obj_add_style(item, &s_item_focused_style, LV_STATE_FOCUSED);
+    lv_obj_add_style(item, &s_item_disabled_style, LV_STATE_DISABLED);
+    lv_obj_set_scrollable(item, false);
+    // LVGL's own scroll-on-focus animates, which redraws the list every frame on the slow SPI display
+    lv_obj_set_scroll_on_focus(item, false);
+
+    lv_obj_t *label = lv_label_create(item);
+    lv_label_set_text(label, text);
+    lv_obj_align(label, LV_ALIGN_LEFT_MID, 0, 0);
+
+    if (value != NULL) {
+        lv_obj_t *value_label = lv_label_create(item);
+        lv_label_set_text(value_label, value);
+        lv_obj_align(value_label, LV_ALIGN_RIGHT_MID, 0, 0);
+    }
+
+    if (clicked_cb == NULL) {
+        lv_obj_add_state(item, LV_STATE_DISABLED);
+        return item;
+    }
+
+    lv_obj_add_event_cb(item, clicked_cb, LV_EVENT_CLICKED, (void *)index);
+    lv_obj_add_event_cb(item, gui_settings_item_key_cb, LV_EVENT_KEY, NULL);
+    lv_obj_add_event_cb(item, gui_settings_item_focused_cb, LV_EVENT_FOCUSED, NULL);
+    lv_group_add_obj(s_group, item);
+    return item;
+}
+
+/**
+ * @brief Focus the group's widget at index (the last one if index is past the end).
+ */
+static void gui_settings_focus_index(size_t index)
+{
+    uint32_t count = lv_group_get_obj_count(s_group);
+    if (count == 0) {
+        return;
+    }
+    if (index >= count) {
+        index = count - 1;
+    }
+    lv_obj_t *obj = lv_group_get_obj_by_index(s_group, (uint32_t)index);
+    lv_group_focus_obj(obj);
+    // Also if it was focused already (adding the first widget focuses it without the event)
+    lv_obj_scroll_to_view(obj, LV_ANIM_OFF);
+}
+
+static void gui_settings_build_root(void)
+{
+    lv_obj_t *list = gui_settings_create_list();
+    for (size_t i = 0; i < GUI_SETTINGS_ROOT_COUNT; i++) {
+        gui_settings_add_item(list, s_root_entries[i].text, LV_SYMBOL_RIGHT, gui_settings_root_clicked_cb, i);
+    }
+}
+
+/**
+ * @brief Display page: brightness and the two idle timeouts, applied and saved on every change.
+ */
+static void gui_settings_build_display(void)
+{
+    gui_idle_config_t config;
+    gui_idle_get_config(&config);
+
+    lv_obj_t *page = lv_obj_create(s_content);
+    lv_obj_remove_style_all(page);
+    lv_obj_set_size(page, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_pad_all(page, GUI_SETTINGS_PAD, 0);
+    lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_scrollable(page, false);
+
+    lv_obj_t *rows[] = {
+        gui_option_row_create(page, s_group, "Brightness", s_brightness_options,
+                              sizeof(s_brightness_options) / sizeof(s_brightness_options[0]),
+                              config.brightness, gui_settings_brightness_cb, NULL),
+        gui_option_row_create(page, s_group, "Dim after", s_dim_options,
+                              sizeof(s_dim_options) / sizeof(s_dim_options[0]),
+                              (int32_t)config.dim_s, gui_settings_dim_cb, NULL),
+        gui_option_row_create(page, s_group, "Screen off after", s_off_options,
+                              sizeof(s_off_options) / sizeof(s_off_options[0]),
+                              (int32_t)config.off_s, gui_settings_off_cb, NULL),
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        if (rows[i] != NULL) {
+            lv_obj_add_event_cb(rows[i], gui_settings_back_key_cb, LV_EVENT_KEY, NULL);
+        }
+    }
+}
+
+/**
+ * @brief Battery page: a grid of name/value pairs, two per row, refreshed every second.
+ *        The grid itself takes the focus so that Esc reaches the page.
+ */
+static void gui_settings_build_battery(void)
+{
+    static const int32_t columns[] = {
+        GUI_BATTERY_NAME_WIDTH, LV_GRID_FR(1), GUI_BATTERY_NAME_WIDTH, LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST
+    };
+    static const int32_t rows[] = {
+        GUI_BATTERY_ROW_HEIGHT, GUI_BATTERY_ROW_HEIGHT, GUI_BATTERY_ROW_HEIGHT, GUI_BATTERY_ROW_HEIGHT, LV_GRID_TEMPLATE_LAST
+    };
+
+    lv_obj_t *grid = lv_obj_create(s_content);
+    lv_obj_remove_style_all(grid);
+    lv_obj_set_size(grid, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_pad_hor(grid, GUI_SETTINGS_ITEM_PAD_HOR, 0);
+    lv_obj_set_style_pad_ver(grid, GUI_SETTINGS_PAD, 0);
+    lv_obj_set_grid_dsc_array(grid, columns, rows);
+    lv_obj_set_grid_align(grid, LV_GRID_ALIGN_START, LV_GRID_ALIGN_SPACE_EVENLY);
+    lv_obj_set_scrollable(grid, false);
+    lv_obj_add_event_cb(grid, gui_settings_back_key_cb, LV_EVENT_KEY, NULL);
+    lv_group_add_obj(s_group, grid);
+
+    for (size_t i = 0; i < GUI_BATTERY_FIELD_COUNT; i++) {
+        int32_t col = (int32_t)(i % 2) * 2;
+        int32_t row = (int32_t)(i / 2);
+
+        lv_obj_t *name = lv_label_create(grid);
+        lv_label_set_text_static(name, s_battery_names[i]);
+        lv_obj_set_style_text_color(name, lv_color_hex(GUI_COLOR_SECONDARY_TEXT), 0);
+        lv_obj_set_grid_cell(name, LV_GRID_ALIGN_START, col, 1, LV_GRID_ALIGN_CENTER, row, 1);
+        s_battery_names_labels[i] = name;
+
+        lv_obj_t *value = lv_label_create(grid);
+        lv_obj_set_style_text_font(value, &lv_font_montserrat_14, 0);
+        lv_label_set_text_static(value, GUI_SETTINGS_NO_VALUE);
+        lv_obj_set_grid_cell(value, LV_GRID_ALIGN_START, col + 1, 1, LV_GRID_ALIGN_CENTER, row, 1);
+        s_battery_values[i] = value;
+    }
+
+    gui_settings_refresh_battery();
+    s_battery_timer = lv_timer_create(gui_settings_battery_timer_cb, GUI_SETTINGS_BATTERY_PERIOD_MS, NULL);
+}
+
+/**
+ * @brief Fill the battery page from the latest measurement.
+ */
+static void gui_settings_refresh_battery(void)
+{
+    gui_battery_details_t d;
+    char text[GUI_SETTINGS_TEXT_MAX];
+
+    if (!gui_battery_get_details(&d)) {
+        for (size_t i = 0; i < GUI_BATTERY_FIELD_COUNT; i++) {
+            gui_settings_set_label(s_battery_values[i], GUI_SETTINGS_NO_VALUE);
+        }
+        return;
+    }
+
+    snprintf(text, sizeof(text), "%" LV_PRId32 " %%", d.state_of_charge_percent);
+    gui_settings_set_label(s_battery_values[GUI_BATTERY_FIELD_CHARGE], text);
+
+    snprintf(text, sizeof(text), "%" LV_PRId32 ".%03" LV_PRId32 " V",
+             d.voltage_mv / GUI_SETTINGS_MV_PER_V, d.voltage_mv % GUI_SETTINGS_MV_PER_V);
+    gui_settings_set_label(s_battery_values[GUI_BATTERY_FIELD_VOLTAGE], text);
+
+    snprintf(text, sizeof(text), "%+" LV_PRId32 " mA", d.current_ma);
+    gui_settings_set_label(s_battery_values[GUI_BATTERY_FIELD_CURRENT], text);
+
+    if (d.power_valid) {
+        snprintf(text, sizeof(text), "%+" LV_PRId32 " mW", d.power_mw);
+    } else {
+        strcpy(text, GUI_SETTINGS_NO_VALUE);
+    }
+    gui_settings_set_label(s_battery_values[GUI_BATTERY_FIELD_POWER], text);
+
+    if (d.temperature_valid) {
+        int32_t abs_dc = d.temperature_dc < 0 ? -d.temperature_dc : d.temperature_dc;
+        snprintf(text, sizeof(text), "%s%" LV_PRId32 ".%" LV_PRId32 " \xC2\xB0" "C",
+                 d.temperature_dc < 0 ? "-" : "", abs_dc / 10, abs_dc % 10);
+    } else {
+        strcpy(text, GUI_SETTINGS_NO_VALUE);
+    }
+    gui_settings_set_label(s_battery_values[GUI_BATTERY_FIELD_TEMPERATURE], text);
+
+    if (d.state_of_health_valid) {
+        snprintf(text, sizeof(text), "%" LV_PRId32 " %%", d.state_of_health_percent);
+    } else {
+        strcpy(text, GUI_SETTINGS_NO_VALUE);
+    }
+    gui_settings_set_label(s_battery_values[GUI_BATTERY_FIELD_HEALTH], text);
+
+    snprintf(text, sizeof(text), "%" LV_PRId32 " / %" LV_PRId32 " mAh", d.remaining_capacity_mah, d.full_charge_capacity_mah);
+    gui_settings_set_label(s_battery_values[GUI_BATTERY_FIELD_CAPACITY], text);
+
+    const char *time_name = "Time left";
+    bool time_valid = false;
+    int32_t minutes = 0;
+    if (d.is_charging) {
+        time_name = "To full";
+        time_valid = d.time_to_full_valid;
+        minutes = d.time_to_full_minutes;
+    } else if (d.time_to_empty_valid) {
+        time_name = "To empty";
+        time_valid = true;
+        minutes = d.time_to_empty_minutes;
+    }
+    if (time_valid) {
+        snprintf(text, sizeof(text), "%" LV_PRId32 ":%02" LV_PRId32 " h",
+                 minutes / GUI_SETTINGS_MINUTES_PER_HOUR, minutes % GUI_SETTINGS_MINUTES_PER_HOUR);
+    } else {
+        strcpy(text, GUI_SETTINGS_NO_VALUE);
+    }
+    gui_settings_set_label(s_battery_names_labels[GUI_BATTERY_FIELD_TIME], time_name);
+    gui_settings_set_label(s_battery_values[GUI_BATTERY_FIELD_TIME], text);
+}
+
+/**
+ * @brief Set a label's text only if it differs, so unchanged values are not redrawn.
+ */
+static void gui_settings_set_label(lv_obj_t *label, const char *text)
+{
+    if (strcmp(lv_label_get_text(label), text) != 0) {
+        lv_label_set_text(label, text);
+    }
+}
+
+static void gui_settings_root_clicked_cb(lv_event_t *e)
+{
+    size_t index = (size_t)(uintptr_t)lv_event_get_user_data(e);
+
+    switch (index) {
+    case GUI_SETTINGS_ROOT_DATE_TIME:
+        gui_set_time_dialog_show(s_clock, gui_settings_time_saved_cb, NULL, false);
+        break;
+    case GUI_SETTINGS_ROOT_INTRO:
+        gui_intro_show(GUI_APP_SETTINGS);
+        break;
+    case GUI_SETTINGS_ROOT_FACTORY_RESET:
+        // Cancel is focused first: this erases everything
+        gui_confirm_dialog_show("Erase all counters and settings and restart?", gui_settings_factory_reset_cb, NULL);
+        break;
+    default:
+        if (index < GUI_SETTINGS_ROOT_COUNT) {
+            gui_settings_request_page(s_root_entries[index].page, 0);
+        }
+        break;
+    }
+}
+
+/**
+ * @brief Factory reset confirmed. On the device this does not return. Without the service
+ *        (e.g. the live preview) a first boot is simulated: the intro starts again.
+ */
+static void gui_settings_factory_reset_cb(void *user_data)
+{
+    (void)user_data;
+
+    if (s_system != NULL && s_system->factory_reset != NULL) {
+        s_system->factory_reset();
+        return;
+    }
+    LV_LOG_USER("No factory reset service: showing the intro instead");
+    gui_shell_set_setting(GUI_SETTING_INTRO_DONE, 0);
+    gui_intro_show(GUI_APP_COUNTER);
+}
+
+/**
+ * @brief Help page: the button drawing and what every key does.
+ *        The page takes the focus so that B reaches it.
+ */
+static void gui_settings_build_help(void)
+{
+    static const char *const keys[][2] = {
+        { "D-pad", "Move, change values" },
+        { "A / center", "Confirm" },
+        { "B", "Back" },
+        { "Hold B", "Home" },
+        { "Select", "Home" },
+        { "Start", "Options" },
+    };
+
+    lv_obj_t *page = lv_obj_create(s_content);
+    lv_obj_remove_style_all(page);
+    lv_obj_set_size(page, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_scrollable(page, false);
+    lv_obj_add_event_cb(page, gui_settings_back_key_cb, LV_EVENT_KEY, NULL);
+    lv_group_add_obj(s_group, page);
+
+    lv_obj_t *drawing = gui_keymap_create(page, GUI_KEYMAP_ALL);
+    lv_obj_align(drawing, LV_ALIGN_LEFT_MID, GUI_SETTINGS_ITEM_PAD_HOR, 0);
+
+    int32_t line = lv_font_get_line_height(LV_FONT_DEFAULT) + GUI_SETTINGS_HELP_ROW_GAP;
+    int32_t top = (GUI_CONTENT_HEIGHT - (int32_t)(sizeof(keys) / sizeof(keys[0])) * line) / 2;
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        lv_obj_t *key = lv_label_create(page);
+        lv_obj_set_style_text_color(key, lv_color_hex(GUI_COLOR_FOCUS), 0);
+        lv_label_set_text_static(key, keys[i][0]);
+        lv_obj_set_pos(key, GUI_SETTINGS_HELP_KEY_X, top + (int32_t)i * line);
+
+        lv_obj_t *role = lv_label_create(page);
+        lv_label_set_text_static(role, keys[i][1]);
+        lv_obj_set_pos(role, GUI_SETTINGS_HELP_ROLE_X, top + (int32_t)i * line);
+    }
+}
+
+/**
+ * @brief Up/Down move between the entries, Esc goes back.
+ */
+static void gui_settings_item_key_cb(lv_event_t *e)
+{
+    switch (lv_event_get_key(e)) {
+    case LV_KEY_UP:
+        lv_group_focus_prev(s_group);
+        break;
+    case LV_KEY_DOWN:
+        lv_group_focus_next(s_group);
+        break;
+    case LV_KEY_ESC:
+        gui_settings_back();
+        break;
+    default:
+        break;
+    }
+}
+
+/**
+ * @brief Scroll the list without animation so the focused entry is fully visible.
+ */
+static void gui_settings_item_focused_cb(lv_event_t *e)
+{
+    lv_obj_scroll_to_view(lv_event_get_target_obj(e), LV_ANIM_OFF);
+}
+
+/**
+ * @brief Esc goes back; for widgets that handle the other keys themselves.
+ */
+static void gui_settings_back_key_cb(lv_event_t *e)
+{
+    if (lv_event_get_key(e) == LV_KEY_ESC) {
+        gui_settings_back();
+    }
+}
+
+static void gui_settings_brightness_cb(int32_t value, void *user_data)
+{
+    (void)user_data;
+    gui_idle_config_t config;
+    gui_idle_get_config(&config);
+    config.brightness = (uint8_t)value;
+    gui_idle_set_config(&config);
+}
+
+static void gui_settings_dim_cb(int32_t value, void *user_data)
+{
+    (void)user_data;
+    gui_idle_config_t config;
+    gui_idle_get_config(&config);
+    config.dim_s = (uint32_t)value;
+    gui_idle_set_config(&config);
+}
+
+static void gui_settings_off_cb(int32_t value, void *user_data)
+{
+    (void)user_data;
+    gui_idle_config_t config;
+    gui_idle_get_config(&config);
+    config.off_s = (uint32_t)value;
+    gui_idle_set_config(&config);
+}
+
+static void gui_settings_battery_timer_cb(lv_timer_t *timer)
+{
+    (void)timer;
+    gui_settings_refresh_battery();
+}
+
+static void gui_settings_time_saved_cb(void *user_data)
+{
+    (void)user_data;
+    gui_clock_widget_refresh();
+}

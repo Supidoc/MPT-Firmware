@@ -1,7 +1,29 @@
 {
-    "mainFile": "./main/gui.c",
-    "dependencies": [],
-    "includePaths": [],
+    "mainFile": "./main/gui/gui.c",
+    "dependencies": [
+        "./main/gui/status_bar.c",
+        "./main/gui/battery_subjects.c",
+        "./main/gui/modal.c",
+        "./main/gui/confirm_dialog.c",
+        "./main/gui/clock_widget.c",
+        "./main/gui/set_time_dialog.c",
+        "./main/gui/idle.c",
+        "./main/gui/fake_counter_store.c",
+        "./main/gui/input_group.c",
+        "./main/gui/option_row.c",
+        "./main/gui/action_dialog.c",
+        "./main/gui/text_input_dialog.c",
+        "./main/gui/shell.c",
+        "./main/gui/keymap.c",
+        "./main/gui/apps/intro.c",
+        "./main/gui/apps/home.c",
+        "./main/gui/apps/counter_app.c",
+        "./main/gui/apps/settings_app.c"
+    ],
+    "includePaths": [
+        "./main/gui",
+        "./main/gui/apps"
+    ],
     "defines": [
         "DEBUG_MODE=1"
     ]
